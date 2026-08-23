@@ -1,0 +1,31 @@
+# Local dev stack. api connects to the real RDS Postgres via .env for now;
+# swap POSTGRES_HOST to the `db` service below if/when we want a local DB instead.
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - .:/app
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+  # db:
+  #   image: postgres:16
+  #   environment:
+  #     POSTGRES_USER: postgres
+  #     POSTGRES_PASSWORD: postgres
+  #     POSTGRES_DB: cityzen
+  #   ports:
+  #     - "5432:5432"
+  #   volumes:
+  #     - pgdata:/var/lib/postgresql/data
+
+  # redis:              # only needed once we move off BackgroundTasks to Celery/arq
+  #   image: redis:7
+  #   ports:
+  #     - "6379:6379"
+
+# volumes:
+#   pgdata:
