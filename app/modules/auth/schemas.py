@@ -1,0 +1,54 @@
+"""
+Pydantic request/response schemas for the auth module.
+"""
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+
+class RegisterRequest(BaseModel):
+    """Minimal signup — everything else (bio, hub, whatsapp, etc.) is
+    filled in later via a separate profile-completion endpoint, not here."""
+
+    first_name: str = Field(min_length=1, max_length=100)
+    last_name: str = Field(min_length=1, max_length=100)
+    email: EmailStr
+    # bcrypt only uses the first 72 bytes of a password — capped here so
+    # nothing past that point is silently ignored. (Bytes, not characters:
+    # multi-byte UTF-8 passwords could still exceed 72 bytes under 72
+    # chars; app.core.security truncates defensively either way.)
+    password: str = Field(min_length=8, max_length=72)
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    first_name: str
+    last_name: str
+    email: str
+    role: str
+    is_active: bool
+    is_verified: bool
+
+
+class TokenPair(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str = Field(min_length=8, max_length=72)

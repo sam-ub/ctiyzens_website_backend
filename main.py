@@ -1,0 +1,61 @@
+"""
+App entrypoint: creates the FastAPI instance, mounts every module router,
+registers exception handlers, and manages the DB engine's lifespan.
+
+Run locally with: uvicorn main:app --reload
+(or `python main.py`, or `docker compose up`)
+"""
+from contextlib import asynccontextmanager
+
+import uvicorn
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.core.config import settings
+from app.core.exceptions import AppError, app_error_handler
+from app.core.logging import configure_logging
+from app.db.session import engine
+from app.modules.ai_assistant.router import router as ai_assistant_router
+from app.modules.auth import router as auth_router
+from app.modules.comms.router import router as comms_router
+from app.modules.hubs.router import router as hubs_router
+from app.modules.media.router import router as media_router
+from app.modules.runs.router import router as runs_router
+from app.modules.users.router import router as users_router
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    configure_logging()
+    yield
+    await engine.dispose()
+
+
+app = FastAPI(title="Cityzen Backend", version="0.1.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.add_exception_handler(AppError, app_error_handler)
+
+app.include_router(auth_router)
+app.include_router(users_router)
+app.include_router(hubs_router)
+app.include_router(runs_router)
+app.include_router(comms_router)
+app.include_router(media_router)
+app.include_router(ai_assistant_router)
+
+
+@app.get("/health", tags=["health"])
+async def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+if __name__ == "__main__":
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
