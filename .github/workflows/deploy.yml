@@ -1,31 +1,27 @@
-name: Deploy to Amazon ECR
-
-# Builds the Docker image and pushes it to ECR on every push to main.
-# App Runner is configured with auto-deploy on the ECR "latest" tag, so a
-# successful push here triggers a live redeploy automatically: no separate
-# App Runner step needed here.
+name: Build and deploy
 
 on:
   push:
     branches: [main]
 
 permissions:
-  id-token: write   # required for OIDC: no AWS keys stored in GitHub
+  id-token: write
   contents: read
 
 env:
   AWS_REGION: us-east-1
   ECR_REPOSITORY: cityzen-backend
   ROLE_ARN: arn:aws:iam::471112619342:role/cityzen-backend-github-actions
+  INSTANCE_ID: i-09dd62fcbe6b1318e
 
 jobs:
-  build-and-push:
+  deploy:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configure AWS credentials (OIDC)
+      - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ env.ROLE_ARN }}
@@ -35,7 +31,7 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build, tag, and push image
+      - name: Build and push image
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: |
@@ -45,3 +41,28 @@ jobs:
             .
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+
+      - name: Deploy to EC2
+        run: |
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids ${{ env.INSTANCE_ID }} \
+            --document-name AWS-RunShellScript \
+            --parameters 'commands=["/opt/cityzen/deploy.sh"]' \
+            --query 'Command.CommandId' --output text)
+          echo "Deploy command: $CMD_ID"
+          for i in $(seq 1 40); do
+            sleep 10
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$CMD_ID" --instance-id ${{ env.INSTANCE_ID }} \
+              --query Status --output text 2>/dev/null || echo Pending)
+            echo "status: $STATUS"
+            case "$STATUS" in
+              Success) echo "Deployed."; exit 0 ;;
+              Failed|Cancelled|TimedOut)
+                aws ssm get-command-invocation --command-id "$CMD_ID" \
+                  --instance-id ${{ env.INSTANCE_ID }} \
+                  --query '{Out:StandardOutputContent,Err:StandardErrorContent}' --output text
+                exit 1 ;;
+            esac
+          done
+          echo "Timed out."; exit 1
