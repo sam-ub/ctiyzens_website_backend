@@ -1,42 +1,40 @@
-
-Deploy · YML
 name: Deploy to Amazon ECR
- 
+
 # Builds the Docker image and pushes it to ECR on every push to main.
 # App Runner is configured with auto-deploy on the ECR "latest" tag, so a
 # successful push here triggers a live redeploy automatically: no separate
 # App Runner step needed here.
- 
+
 on:
   push:
     branches: [main]
- 
+
 permissions:
   id-token: write   # required for OIDC: no AWS keys stored in GitHub
   contents: read
- 
+
 env:
   AWS_REGION: us-east-1
   ECR_REPOSITORY: cityzen-backend
   ROLE_ARN: arn:aws:iam::471112619342:role/cityzen-backend-github-actions
- 
+
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
- 
+
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ env.ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
- 
+
       - name: Login to Amazon ECR
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
- 
+
       - name: Build, tag, and push image
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
@@ -47,5 +45,3 @@ jobs:
             .
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
- 
-
