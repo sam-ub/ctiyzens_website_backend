@@ -54,7 +54,7 @@ app.include_router(ai_assistant_router)
 
 @app.get("/health", tags=["health"])
 async def health() -> dict[str, str]:
-    return {"status": "ok"}
+    return {"status": "Health all good chief"}
 
 
 if __name__ == "__main__":
