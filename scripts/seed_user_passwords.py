@@ -50,11 +50,9 @@ from sqlalchemy.orm import Session
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from app.core.config import settings  # noqa: E402
+from app.core.config import CA_BUNDLE_PATH, LOCAL_HOSTS, settings  # noqa: E402
 
 DEFAULT_CSV_PATH = Path(__file__).parent.parent / "wp_users_with_pass.csv"
-CA_BUNDLE_PATH = Path(__file__).parent.parent / "global-bundle.pem"
-LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
 
 def build_engine(args: argparse.Namespace) -> Engine:
