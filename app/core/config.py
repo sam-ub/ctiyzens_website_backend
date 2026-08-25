@@ -16,6 +16,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # the whole project directory.
 CA_BUNDLE_PATH = Path(__file__).resolve().parent.parent.parent / "global-bundle.pem"
 
+# Hosts treated as "a local Postgres on this machine" — anything else is
+# assumed remote and gets TLS by default. See Settings.effective_sslmode.
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -34,14 +38,15 @@ class Settings(BaseSettings):
     POSTGRES_PASSWORD: str
     POSTGRES_DB: str
     # RDS's pg_hba.conf is SSL-only, but asyncpg (unlike psycopg2) makes a
-    # plain connection by default unless told otherwise — so this has to be
-    # explicit per environment:
+    # plain connection by default unless told otherwise. Leave this empty to
+    # derive it from the host (see effective_sslmode) — only set it to force
+    # a specific mode:
     #   disable     - plain local Postgres (127.0.0.1), no SSL involved
     #   verify-ca   - through the SSH tunnel: cert must be genuinely AWS-signed,
     #                 but hostname can't match since you're connecting to 127.0.0.1
     #   verify-full - direct to the real RDS hostname (EC2/prod inside the VPC):
     #                 full verification including hostname
-    POSTGRES_SSLMODE: str = "disable"
+    POSTGRES_SSLMODE: str = ""
 
     # --- Auth / JWT ---
     JWT_SECRET_KEY: str = ""
@@ -82,6 +87,22 @@ class Settings(BaseSettings):
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
 
     @property
+    def effective_sslmode(self) -> str:
+        """The SSL mode actually used to connect.
+
+        Derived from the host unless POSTGRES_SSLMODE explicitly overrides it,
+        so that forgetting to set the variable can never silently downgrade a
+        production connection to plaintext — a remote host always gets TLS.
+
+        The one case needing an explicit override is the SSH tunnel: the host
+        is 127.0.0.1 (so this returns "disable") but RDS is on the other end
+        and requires SSL, so set POSTGRES_SSLMODE=verify-ca for that.
+        """
+        if self.POSTGRES_SSLMODE:
+            return self.POSTGRES_SSLMODE
+        return "disable" if self.POSTGRES_HOST in LOCAL_HOSTS else "verify-full"
+
+    @property
     def database_url(self) -> str:
         """Async URL (asyncpg) — used by the running app."""
         # user/password are URL-quoted since RDS-generated passwords routinely
@@ -109,9 +130,9 @@ class Settings(BaseSettings):
             f"postgresql+psycopg2://{user}:{password}"
             f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
         )
-        if self.POSTGRES_SSLMODE == "disable":
+        if self.effective_sslmode == "disable":
             return url
-        return f"{url}?sslmode={self.POSTGRES_SSLMODE}&sslrootcert={quote_plus(str(CA_BUNDLE_PATH))}"
+        return f"{url}?sslmode={self.effective_sslmode}&sslrootcert={quote_plus(str(CA_BUNDLE_PATH))}"
 
 
 @lru_cache

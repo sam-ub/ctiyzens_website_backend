@@ -17,3 +17,15 @@ def configure_logging() -> None:
     # above — without this it prints every query twice, in two different
     # formats.
     logging.getLogger("sqlalchemy.engine").propagate = False
+
+    # Which DB, and whether the connection is encrypted, up front — a
+    # plaintext connection to RDS fails with an opaque "no pg_hba.conf entry
+    # ... no encryption" only once the first query runs, so surface it here
+    # instead. Never log the password.
+    logging.getLogger(__name__).info(
+        "DB: host=%s port=%s db=%s sslmode=%s",
+        settings.POSTGRES_HOST,
+        settings.POSTGRES_PORT,
+        settings.POSTGRES_DB,
+        settings.effective_sslmode,
+    )

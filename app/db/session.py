@@ -13,23 +13,22 @@ from app.core.config import CA_BUNDLE_PATH, settings
 def _build_connect_args() -> dict:
     """asyncpg (unlike psycopg2) makes a plain, unencrypted connection by
     default — RDS's pg_hba.conf is SSL-only, so this has to be explicit.
-    See Settings.POSTGRES_SSLMODE for what each mode means."""
-    if settings.POSTGRES_SSLMODE == "disable":
+    See Settings.effective_sslmode for how the mode is chosen."""
+    sslmode = settings.effective_sslmode
+    if sslmode == "disable":
         return {}
 
     if not CA_BUNDLE_PATH.exists():
-        raise RuntimeError(
-            f"POSTGRES_SSLMODE={settings.POSTGRES_SSLMODE!r} but {CA_BUNDLE_PATH} is missing"
-        )
+        raise RuntimeError(f"sslmode={sslmode!r} but {CA_BUNDLE_PATH} is missing")
 
     ctx = ssl.create_default_context(cafile=str(CA_BUNDLE_PATH))
-    if settings.POSTGRES_SSLMODE == "verify-ca":
+    if sslmode == "verify-ca":
         # Validates the cert is genuinely AWS-signed, but skips hostname
         # matching — needed through the SSH tunnel, where you connect to
         # 127.0.0.1, not the hostname embedded in the cert.
         ctx.check_hostname = False
-    elif settings.POSTGRES_SSLMODE != "verify-full":
-        raise RuntimeError(f"Unsupported POSTGRES_SSLMODE: {settings.POSTGRES_SSLMODE!r}")
+    elif sslmode != "verify-full":
+        raise RuntimeError(f"Unsupported POSTGRES_SSLMODE: {sslmode!r}")
 
     return {"ssl": ctx}
 
