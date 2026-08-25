@@ -50,3 +50,7 @@ main.py           # FastAPI() instance, router mounting, lifespan
 - `ub-backend` — legacy raw-SQL/psycopg2 API this project supersedes.
 - `ub-chatbot` — existing Streamlit RAG assistant; `ai_assistant` module
   reuses its Pinecone/embedding approach as native FastAPI endpoints.
+
+  ## To seed into prod, first run:
+  ssh -i "C:\Users\User\Documents\python\UrbanBetter\ub-data-sshkey.pem" -N -L 15432:ubdb-2.cpioa08os8x7.us-east-1.rds.amazonaws.com:5432 ubuntu@ec2-54-162-251-165.compute-1.amazonaws.com
+
