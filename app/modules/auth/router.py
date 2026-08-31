@@ -17,6 +17,7 @@ from app.modules.auth import oauth, service
 from app.modules.auth.schemas import (
     ForgotPasswordRequest,
     LoginRequest,
+    LoginResponse,
     RefreshRequest,
     RegisterRequest,
     ResetPasswordRequest,
@@ -32,10 +33,10 @@ async def register(data: RegisterRequest, db: DbSession):
     return await service.register(db, data)
 
 
-@router.post("/login", response_model=TokenPair)
+@router.post("/login", response_model=LoginResponse)
 async def login(data: LoginRequest, db: DbSession):
     user = await service.authenticate(db, data.email, data.password)
-    return service.issue_token_pair(user)
+    return service.issue_login_response(user)
 
 
 @router.post("/refresh", response_model=TokenPair)

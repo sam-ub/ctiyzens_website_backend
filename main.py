@@ -14,7 +14,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.exceptions import AppError, app_error_handler
 from app.core.logging import configure_logging
+from app.db.base import Base
 from app.db.session import engine
+
+# Imported for their side effect of registering tables on Base.metadata —
+# create_all() below only sees models that have actually been imported.
+from app.models import aircast, hub, run, user  # noqa: F401
 from app.modules.ai_assistant.router import router as ai_assistant_router
 from app.modules.auth import router as auth_router
 from app.modules.comms.router import router as comms_router
@@ -27,6 +32,13 @@ from app.modules.users.router import router as users_router
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
+
+    # Creates only tables that don't exist yet (checkfirst is the default):
+    # existing tables are never altered or dropped, so column changes still
+    # have to go through an Alembic migration.
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
     yield
     await engine.dispose()
 

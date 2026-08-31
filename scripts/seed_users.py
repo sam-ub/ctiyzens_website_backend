@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from app.core.config import settings  # noqa: E402
 from app.db.base import Base  # noqa: E402
+from app.models.hub import Hub  # noqa: E402
 from app.models.user import User  # noqa: E402
 
 DEFAULT_CSV_PATH = Path(__file__).parent.parent / "user_profiles.csv"
@@ -81,7 +82,7 @@ def main() -> None:
     engine = create_engine(settings.database_url_sync)
 
     print(f"Creating user_profiles table on {settings.POSTGRES_HOST}/{settings.POSTGRES_DB} if missing...")
-    Base.metadata.create_all(bind=engine, tables=[User.__table__])
+    Base.metadata.create_all(bind=engine, tables=[User.__table__, Hub.__table__])
 
     with csv_path.open(encoding="utf-8", newline="") as f:
         rows = [parse_row(r) for r in csv.DictReader(f)]
