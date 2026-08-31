@@ -18,15 +18,21 @@ the live RDS instance without a deliberate go-ahead.
 
 `UserSubscriptions` is a separate table, not modeled here yet.
 """
+from __future__ import annotations
+
 from datetime import datetime
 from enum import StrEnum
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Boolean, DateTime, Enum, Index, Integer, LargeBinary, String, Text, UniqueConstraint, text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 from app.db.mixins import TimestampMixin
+
+if TYPE_CHECKING:
+    from app.models.hub import Hub
+    from app.models.run import Run, RunBooking
 
 
 class Role(StrEnum):
@@ -67,6 +73,13 @@ class User(TimestampMixin, Base):
     age_range: Mapped[Optional[str]] = mapped_column(String(50))
     user_location_country: Mapped[Optional[str]] = mapped_column(String(100))
     chosen_cityzens_hub: Mapped[Optional[str]] = mapped_column(String(100))
+    # Canonical hub membership. chosen_cityzens_hub stays as the WordPress
+    # name string; this is the real FK the app should join on.
+    hub_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("hubs._id", use_alter=True, name="fk_user_profiles_hub_id_hubs"),
+        nullable=True,
+        index=True,
+    )
     user_location_city: Mapped[Optional[str]] = mapped_column(String(100))
     if_work_selected_other: Mapped[Optional[str]] = mapped_column(Text)
 
@@ -107,6 +120,20 @@ class User(TimestampMixin, Base):
     runner: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     run_tracker: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     run_leader: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+
+    hub: Mapped[Optional[Hub]] = relationship(
+        back_populates="members",
+        foreign_keys=[hub_id],
+    )
+    coordinated_hubs: Mapped[list[Hub]] = relationship(
+        back_populates="coordinator",
+        foreign_keys="Hub.coordinator_id",
+    )
+    run_bookings: Mapped[list[RunBooking]] = relationship(back_populates="runner")
+    organised_runs: Mapped[list[Run]] = relationship(
+        back_populates="organiser",
+        foreign_keys="Run.organiser_id",
+    )
 
     # created_at / updated_at come from TimestampMixin.
 

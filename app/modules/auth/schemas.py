@@ -41,6 +41,17 @@ class TokenPair(BaseModel):
     token_type: str = "bearer"
 
 
+class LoginResponse(TokenPair):
+    """Tokens plus who just logged in — the client needs the role to decide
+    what to render, and the name to display, without a second round-trip.
+
+    /auth/refresh deliberately keeps returning a bare TokenPair: by then the
+    client already knows who the user is and only needs fresh tokens.
+    """
+
+    user: UserOut
+
+
 class RefreshRequest(BaseModel):
     refresh_token: str
 

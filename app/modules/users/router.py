@@ -1,14 +1,18 @@
 """
 Users module router.
 
-Endpoints (planned):
-- GET  /users/me
-- PATCH /users/me
-- GET  /users              (admin — list/search users)
-- PATCH /users/{user_id}/role   (admin — assign role, see app.modules.rbac)
+Endpoints:
+- GET /users/me/stats
 """
 from fastapi import APIRouter
 
+from app.core.deps import CurrentUser, DbSession
+from app.modules.users import service
+from app.modules.users.schemas import UserStatsOut
+
 router = APIRouter(prefix="/users", tags=["users"])
 
-# TODO: implement endpoints
+
+@router.get("/me/stats", response_model=UserStatsOut)
+async def me_stats(db: DbSession, current_user: CurrentUser):
+    return await service.get_me_stats(db, current_user)

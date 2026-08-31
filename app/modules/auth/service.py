@@ -18,7 +18,7 @@ from app.core.security import (
 )
 from app.models.user import Role, User
 from app.modules.auth import repository
-from app.modules.auth.schemas import RegisterRequest, TokenPair
+from app.modules.auth.schemas import LoginResponse, RegisterRequest, TokenPair, UserOut
 from app.tasks.email import send_password_reset_email
 
 
@@ -67,6 +67,14 @@ def issue_token_pair(user: User) -> TokenPair:
     return TokenPair(
         access_token=create_access_token(subject),
         refresh_token=create_refresh_token(subject),
+    )
+
+
+def issue_login_response(user: User) -> LoginResponse:
+    """Token pair plus the user's own profile (role, name, ...)."""
+    return LoginResponse(
+        **issue_token_pair(user).model_dump(),
+        user=UserOut.model_validate(user),
     )
 
 

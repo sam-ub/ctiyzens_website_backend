@@ -44,7 +44,7 @@ from app.db.base import Base
 
 # import all model modules here so their tables register on Base.metadata
 # before autogenerate compares against them.
-from app.models import user, run, hub  # noqa: F401
+from app.models import aircast, user, run, hub  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:
