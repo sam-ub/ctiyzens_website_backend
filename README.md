@@ -9,7 +9,7 @@ S3-backed media, and an AI chat assistant.
 
 Scaffolding stage — folder layout and plumbing (config, DB session, JWT
 helpers, role enum) are in place. Feature modules under `app/modules/*` are
-stubbed with `TODO`s. Not yet installable/runnable.
+stubbed with `TODO`s. Not yet installable/runnable......
 
 ## Layout
 
