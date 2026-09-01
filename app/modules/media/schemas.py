@@ -1,5 +1,39 @@
-"""
-Pydantic schemas for the media module (PresignUploadRequest, PresignUploadResponse, ...).
-"""
+"""Request and response contracts for secure S3 media uploads."""
 
-# TODO: define schemas
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+MAX_PROJECT_IMAGE_BYTES = 10 * 1024 * 1024
+
+ProjectImageContentType = Literal[
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/avif",
+]
+
+
+class PresignUploadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    file_name: str = Field(min_length=1, max_length=255)
+    content_type: ProjectImageContentType
+    size_bytes: int = Field(ge=1, le=MAX_PROJECT_IMAGE_BYTES)
+    project_name: str = Field(min_length=1, max_length=255)
+    stage_name: str = Field(min_length=1, max_length=255)
+    stage_position: int = Field(ge=1, le=100)
+
+
+class PresignUploadResponse(BaseModel):
+    upload_method: Literal["POST"] = "POST"
+    upload_url: str
+    upload_fields: dict[str, str]
+    object_key: str
+    file_url: str
+    expires_in: int
+
+
+class ProjectImageUploadResponse(BaseModel):
+    object_key: str
+    file_url: str

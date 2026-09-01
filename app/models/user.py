@@ -32,6 +32,7 @@ from app.db.mixins import TimestampMixin
 
 if TYPE_CHECKING:
     from app.models.hub import Hub
+    from app.models.project import Project
     from app.models.run import Run, RunBooking
 
 
@@ -134,6 +135,7 @@ class User(TimestampMixin, Base):
         back_populates="organiser",
         foreign_keys="Run.organiser_id",
     )
+    created_projects: Mapped[list[Project]] = relationship(back_populates="created_by")
 
     # created_at / updated_at come from TimestampMixin.
 

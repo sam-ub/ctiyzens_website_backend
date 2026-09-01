@@ -22,6 +22,7 @@ from app.db.base import Base
 
 if TYPE_CHECKING:
     from app.models.aircast import AircastDevice
+    from app.models.project import Project
     from app.models.run import Run
     from app.models.user import User
 
@@ -73,4 +74,8 @@ class Hub(Base):
     aircast_devices: Mapped[list[AircastDevice]] = relationship(
         back_populates="hub",
         foreign_keys="AircastDevice.hub_id",
+    )
+    projects: Mapped[list[Project]] = relationship(
+        secondary="project_hubs",
+        back_populates="hubs",
     )

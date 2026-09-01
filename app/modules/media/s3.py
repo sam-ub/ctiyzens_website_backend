@@ -1,7 +1,200 @@
-"""
-S3 client + presigned URL helpers, using AWS_* / S3_BUCKET_NAME from
-app.core.config.settings.
-"""
+"""S3 helpers for direct, policy-constrained browser uploads."""
 
-# TODO: implement generate_presigned_upload_url / generate_presigned_download_url
-# via boto3.client("s3")
+from __future__ import annotations
+
+import re
+import unicodedata
+from functools import lru_cache
+from pathlib import PurePosixPath
+from typing import Any
+from urllib.parse import quote
+from uuid import uuid4
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
+
+from app.core.config import settings
+from app.modules.media.schemas import (
+    MAX_PROJECT_IMAGE_BYTES,
+    PresignUploadRequest,
+    PresignUploadResponse,
+    ProjectImageUploadResponse,
+)
+
+UPLOAD_EXPIRES_SECONDS = 15 * 60
+DOWNLOAD_EXPIRES_SECONDS = 60 * 60
+
+CONTENT_TYPE_EXTENSIONS: dict[str, set[str]] = {
+    "image/jpeg": {".jpg", ".jpeg"},
+    "image/png": {".png"},
+    "image/webp": {".webp"},
+    "image/avif": {".avif"},
+}
+
+
+class S3ConfigurationError(RuntimeError):
+    """Raised when required server-side S3 settings are incomplete."""
+
+
+class S3PresignError(RuntimeError):
+    """Raised when AWS cannot generate an upload policy."""
+
+
+class S3UploadError(RuntimeError):
+    """Raised when AWS cannot store an uploaded project image."""
+
+
+def _slug(value: str, fallback: str) -> str:
+    ascii_value = (
+        unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
+    )
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_value.casefold()).strip("-")
+    return (slug or fallback)[:80]
+
+
+def _safe_filename(file_name: str, content_type: str) -> str:
+    # Normalise Windows separators before PurePosixPath strips any directory
+    # supplied by a browser. Object keys never reuse a client-provided path.
+    basename = PurePosixPath(file_name.replace("\\", "/")).name
+    suffix = PurePosixPath(basename).suffix.casefold()
+    if suffix not in CONTENT_TYPE_EXTENSIONS[content_type]:
+        raise ValueError("File extension does not match its image content type.")
+
+    stem = basename[: -len(suffix)]
+    safe_stem = _slug(stem, "image")
+    return f"{safe_stem}{suffix}"
+
+
+def build_project_image_key(data: PresignUploadRequest) -> str:
+    """Build a readable, collision-safe key under the deployment prefix."""
+
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    project = _slug(data.project_name, "project")
+    stage = _slug(data.stage_name, "stage")
+    filename = _safe_filename(data.file_name, data.content_type)
+    unique_filename = f"{uuid4().hex}-{filename}"
+    return (
+        f"{root}/projects/{project}/stages/"
+        f"{data.stage_position:02d}-{stage}/{unique_filename}"
+    )
+
+
+def validate_project_image_key(object_key: str) -> str:
+    """Allow reads only from the current environment's project hierarchy."""
+
+    normalized = object_key.replace("\\", "/").lstrip("/")
+    parts = PurePosixPath(normalized).parts
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    if (
+        not normalized.startswith(f"{root}/projects/")
+        or ".." in parts
+        or len(parts) < 6
+    ):
+        raise ValueError("Invalid project image key.")
+    return normalized
+
+
+@lru_cache
+def get_s3_client():
+    if not settings.S3_BUCKET_NAME:
+        raise S3ConfigurationError("S3_BUCKET_NAME is not configured.")
+    if bool(settings.AWS_ACCESS_KEY_ID) != bool(settings.AWS_SECRET_ACCESS_KEY):
+        raise S3ConfigurationError("AWS credentials are incomplete.")
+
+    options: dict[str, Any] = {
+        "service_name": "s3",
+        "region_name": settings.AWS_REGION,
+        # Pin the regional endpoint. Some bucket/SDK combinations otherwise
+        # sign the legacy global hostname, which S3 redirects and invalidates.
+        "endpoint_url": f"https://s3.{settings.AWS_REGION}.amazonaws.com",
+        "config": Config(
+            signature_version="s3v4",
+            s3={"addressing_style": "virtual"},
+        ),
+    }
+    # Leave credentials unset when running under an IAM role so boto3 can use
+    # its standard credential chain. Local development may provide both.
+    if settings.AWS_ACCESS_KEY_ID and settings.AWS_SECRET_ACCESS_KEY:
+        options["aws_access_key_id"] = settings.AWS_ACCESS_KEY_ID
+        options["aws_secret_access_key"] = settings.AWS_SECRET_ACCESS_KEY
+    return boto3.client(**options)
+
+
+def _object_url(object_key: str) -> str:
+    bucket = settings.S3_BUCKET_NAME
+    region = settings.AWS_REGION
+    encoded_key = quote(object_key, safe="/")
+    return f"https://{bucket}.s3.{region}.amazonaws.com/{encoded_key}"
+
+
+def generate_project_image_upload(data: PresignUploadRequest) -> PresignUploadResponse:
+    """Return an S3 POST policy constrained to one image key and 10 MB."""
+
+    object_key = build_project_image_key(data)
+    try:
+        upload = get_s3_client().generate_presigned_post(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Fields={"Content-Type": data.content_type},
+            Conditions=[
+                {"Content-Type": data.content_type},
+                ["content-length-range", 1, MAX_PROJECT_IMAGE_BYTES],
+            ],
+            ExpiresIn=UPLOAD_EXPIRES_SECONDS,
+        )
+    except (BotoCoreError, ClientError, ValueError) as exc:
+        raise S3PresignError("Could not prepare the S3 upload.") from exc
+
+    return PresignUploadResponse(
+        upload_url=upload["url"],
+        upload_fields=upload["fields"],
+        object_key=object_key,
+        file_url=_object_url(object_key),
+        expires_in=UPLOAD_EXPIRES_SECONDS,
+    )
+
+
+def store_project_image(
+    data: PresignUploadRequest,
+    content: bytes,
+) -> ProjectImageUploadResponse:
+    """Store one validated image under its organized project/stage key."""
+
+    if not content or len(content) > MAX_PROJECT_IMAGE_BYTES:
+        raise ValueError("Image must be between 1 byte and 10 MB.")
+
+    object_key = build_project_image_key(data)
+    try:
+        get_s3_client().put_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Body=content,
+            ContentType=data.content_type,
+            CacheControl="public, max-age=31536000, immutable",
+        )
+    except (BotoCoreError, ClientError) as exc:
+        raise S3UploadError("Could not store the S3 object.") from exc
+
+    return ProjectImageUploadResponse(
+        object_key=object_key,
+        file_url=_object_url(object_key),
+    )
+
+
+def generate_project_image_download(object_key: str) -> str:
+    """Generate a short-lived read URL while keeping the S3 bucket private."""
+
+    validated_key = validate_project_image_key(object_key)
+    try:
+        return get_s3_client().generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": settings.S3_BUCKET_NAME,
+                "Key": validated_key,
+                "ResponseContentDisposition": "inline",
+            },
+            ExpiresIn=DOWNLOAD_EXPIRES_SECONDS,
+        )
+    except (BotoCoreError, ClientError, ValueError) as exc:
+        raise S3PresignError("Could not prepare the S3 download.") from exc
