@@ -7,9 +7,25 @@ S3-backed media, and an AI chat assistant.
 
 ## Status
 
-Scaffolding stage — folder layout and plumbing (config, DB session, JWT
-helpers, role enum) are in place. Feature modules under `app/modules/*` are
-stubbed with `TODO`s. Not yet installable/runnable......
+Active foundation: password authentication, user dashboard statistics,
+public run/readings APIs, and project creation/list/detail are implemented.
+Hubs, communications, media, Google OAuth, and the AI assistant remain
+scaffolded. Install with `pip install -e ".[dev]"` for local development.
+
+## Projects
+
+- `GET /projects` lists projects and supports optional `status` and `hub_id`
+  filters.
+- `GET /projects/{project_id}` returns one complete project.
+- `POST /projects` creates a project for hub coordinators, run leaders,
+  hub supervisors, administrators, and communications staff.
+
+Creation accepts the project name, description, start/end dates, status,
+one or more hubs, ordered stages with optional pictures, optional partners,
+and one or more activations. Each activation is created in the existing
+`runs` table with a `project_id` and `cct_status="draft"`; callers cannot
+override that initial run status. Route, distance, time, and the remaining
+normal-run details can be completed later through the run workflow.
 
 ## Layout
 
