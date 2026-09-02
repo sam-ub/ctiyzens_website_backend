@@ -26,6 +26,7 @@ from app.db.base import Base
 if TYPE_CHECKING:
     from app.models.aircast import AircastSession
     from app.models.hub import Hub
+    from app.models.project import Project
     from app.models.spotteron import SpotteronApi
     from app.models.user import User
 
@@ -64,6 +65,12 @@ class Run(Base):
         nullable=True,
         index=True,
     )
+    # Project activations are runs created with a reduced set of fields.
+    project_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     whatsapp_group_chat_link: Mapped[Optional[str]] = mapped_column(Text)
 
     # WordPress/CCT bookkeeping carried over from the source site.
@@ -78,6 +85,10 @@ class Run(Base):
     organiser: Mapped[Optional[User]] = relationship(
         back_populates="organised_runs",
         foreign_keys=[organiser_id],
+    )
+    project: Mapped[Optional[Project]] = relationship(
+        back_populates="activations",
+        foreign_keys=[project_id],
     )
     bookings: Mapped[list[RunBooking]] = relationship(back_populates="run")
     aircast_sessions: Mapped[list[AircastSession]] = relationship(

@@ -1,7 +1,7 @@
 """Create spotteron_api table
 
-Revision ID: f6a1b2c3d4e5
-Revises: e5f6a1b2c3d4
+Revision ID: b8c9d0e1f2a3
+Revises: f6a1b2c3d4e5
 Create Date: 2026-09-01
 
 Mirrors the live RDS `spotteron_api` columns. Local primary key is
@@ -13,8 +13,8 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-revision: str = "f6a1b2c3d4e5"
-down_revision: Union[str, None] = "e5f6a1b2c3d4"
+revision: str = "b8c9d0e1f2a3"
+down_revision: Union[str, None] = "f6a1b2c3d4e5"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

@@ -1,0 +1,140 @@
+import re
+
+import pytest
+from pydantic import ValidationError
+
+from app.modules.media import s3
+from app.modules.media.schemas import (
+    MAX_PROJECT_IMAGE_BYTES,
+    PresignUploadRequest,
+)
+
+
+def upload_request(**changes) -> PresignUploadRequest:
+    payload = {
+        "file_name": "Community Planning.JPG",
+        "content_type": "image/jpeg",
+        "size_bytes": 2_048_000,
+        "project_name": "Lagos Clean-Air Neighbourhoods",
+        "stage_name": "Community Mobilisation",
+        "stage_position": 2,
+    }
+    payload.update(changes)
+    return PresignUploadRequest.model_validate(payload)
+
+
+def test_project_image_key_has_readable_staging_hierarchy(monkeypatch) -> None:
+    monkeypatch.setattr(s3.settings, "FOLDER", "staging")
+
+    key = s3.build_project_image_key(upload_request())
+
+    assert key.startswith(
+        "staging/projects/lagos-clean-air-neighbourhoods/"
+        "stages/02-community-mobilisation/"
+    )
+    assert re.search(r"/[0-9a-f]{32}-community-planning\.jpg$", key)
+    assert ".." not in key
+
+
+def test_project_image_contract_rejects_unsupported_or_oversized_files() -> None:
+    with pytest.raises(ValidationError):
+        upload_request(content_type="application/pdf")
+
+    with pytest.raises(ValidationError):
+        upload_request(size_bytes=MAX_PROJECT_IMAGE_BYTES + 1)
+
+
+def test_project_image_key_rejects_mismatched_extension() -> None:
+    with pytest.raises(ValueError, match="extension does not match"):
+        s3.build_project_image_key(upload_request(file_name="not-an-image.exe"))
+
+
+def test_presigned_post_enforces_content_type_and_size(monkeypatch) -> None:
+    captured = {}
+
+    class FakeS3Client:
+        def generate_presigned_post(self, **kwargs):
+            captured.update(kwargs)
+            return {
+                "url": "https://uploads.example.test",
+                "fields": {"key": kwargs["Key"], "policy": "signed-policy"},
+            }
+
+    monkeypatch.setattr(s3, "get_s3_client", lambda: FakeS3Client())
+    monkeypatch.setattr(s3.settings, "FOLDER", "staging")
+    monkeypatch.setattr(s3.settings, "S3_BUCKET_NAME", "cityzens-test")
+    monkeypatch.setattr(s3.settings, "AWS_REGION", "eu-west-1")
+
+    result = s3.generate_project_image_upload(upload_request())
+
+    assert captured["Bucket"] == "cityzens-test"
+    assert captured["Fields"] == {"Content-Type": "image/jpeg"}
+    assert ["content-length-range", 1, MAX_PROJECT_IMAGE_BYTES] in captured[
+        "Conditions"
+    ]
+    assert result.upload_method == "POST"
+    assert result.upload_fields["policy"] == "signed-policy"
+    assert result.object_key.startswith("staging/projects/")
+    assert result.file_url.startswith(
+        "https://cityzens-test.s3.eu-west-1.amazonaws.com/staging/projects/"
+    )
+
+
+def test_server_upload_stores_image_with_metadata(monkeypatch) -> None:
+    captured = {}
+
+    class FakeS3Client:
+        def put_object(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(s3, "get_s3_client", lambda: FakeS3Client())
+    monkeypatch.setattr(s3.settings, "FOLDER", "staging")
+    monkeypatch.setattr(s3.settings, "S3_BUCKET_NAME", "cityzens-test")
+    monkeypatch.setattr(s3.settings, "AWS_REGION", "eu-west-1")
+
+    result = s3.store_project_image(upload_request(size_bytes=5), b"image")
+
+    assert captured["Bucket"] == "cityzens-test"
+    assert captured["Key"].startswith("staging/projects/")
+    assert captured["Body"] == b"image"
+    assert captured["ContentType"] == "image/jpeg"
+    assert captured["CacheControl"] == "public, max-age=31536000, immutable"
+    assert result.object_key == captured["Key"]
+
+
+def test_server_upload_rejects_empty_content() -> None:
+    with pytest.raises(ValueError, match="between 1 byte and 10 MB"):
+        s3.store_project_image(upload_request(size_bytes=1), b"")
+
+
+def test_download_signing_is_limited_to_project_hierarchy(monkeypatch) -> None:
+    captured = {}
+
+    class FakeS3Client:
+        def generate_presigned_url(self, operation, **kwargs):
+            captured["operation"] = operation
+            captured.update(kwargs)
+            return "https://signed.example.test/project-image"
+
+    monkeypatch.setattr(s3, "get_s3_client", lambda: FakeS3Client())
+    monkeypatch.setattr(s3.settings, "FOLDER", "staging")
+    monkeypatch.setattr(s3.settings, "S3_BUCKET_NAME", "cityzens-test")
+    key = (
+        "staging/projects/clean-air/stages/01-planning/"
+        "0123456789abcdef0123456789abcdef-evidence.jpg"
+    )
+
+    url = s3.generate_project_image_download(key)
+
+    assert url == "https://signed.example.test/project-image"
+    assert captured["operation"] == "get_object"
+    assert captured["Params"]["Key"] == key
+    assert captured["Params"]["ResponseContentDisposition"] == "inline"
+
+    with pytest.raises(ValueError, match="Invalid project image key"):
+        s3.generate_project_image_download("staging/private/secret.txt")
+
+    with pytest.raises(ValueError, match="Invalid project image key"):
+        s3.generate_project_image_download(
+            "staging/projects/example/stages/01-stage/../../private.txt"
+        )

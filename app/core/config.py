@@ -64,6 +64,10 @@ class Settings(BaseSettings):
     AWS_SECRET_ACCESS_KEY: str = ""
     AWS_REGION: str = "us-east-1"
     S3_BUCKET_NAME: str = ""
+    # Root object-key prefix for this deployment. For the current development
+    # environment this is ``staging``; production can use its own isolated
+    # prefix without changing application code.
+    FOLDER: str = "staging"
 
     # --- AI assistant ---
     LLM_API_KEY: str = ""

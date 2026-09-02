@@ -1,9 +1,18 @@
-"""
-Shared pytest fixtures: async test client (httpx.AsyncClient + ASGITransport
-against the `main.app` instance) and a DB session fixture.
+"""Shared test configuration.
 
-TODO: decide test DB strategy (dedicated Postgres schema/db vs transactional
-rollback per test) once the real models exist.
+Database-backed fixtures still need a dedicated Postgres test strategy. The
+defaults below allow schema, model, and service-unit tests to import the app
+without reading developer credentials or opening a database connection.
 """
 
-# TODO: implement fixtures
+import os
+
+os.environ.setdefault("POSTGRES_HOST", "localhost")
+os.environ.setdefault("POSTGRES_PORT", "5432")
+os.environ.setdefault("POSTGRES_USER", "cityzens_test")
+os.environ.setdefault("POSTGRES_PASSWORD", "cityzens_test")
+os.environ.setdefault("POSTGRES_DB", "cityzens_test")
+os.environ.setdefault("JWT_SECRET_KEY", "test-only-secret")
+os.environ["ENVIRONMENT"] = "test"
+os.environ["DEBUG"] = "false"
+os.environ["SQL_ECHO"] = "false"

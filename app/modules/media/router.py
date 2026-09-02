@@ -1,13 +1,143 @@
-"""
-Media module router.
+"""Authenticated media upload endpoints."""
 
-Endpoints (planned):
-- POST /media/presign-upload    (returns S3 presigned PUT URL + object key)
-- GET  /media/{key}/presign-download
-- DELETE /media/{key}
-"""
-from fastapi import APIRouter
+import logging
+from typing import Annotated
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+    status,
+)
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import RedirectResponse
+
+from app.core.deps import require_role
+from app.models.user import User
+from app.modules.media import s3
+from app.modules.media.schemas import (
+    MAX_PROJECT_IMAGE_BYTES,
+    PresignUploadRequest,
+    PresignUploadResponse,
+    ProjectImageUploadResponse,
+)
+from app.modules.rbac.permissions import PROJECT_CREATOR_ROLES
 
 router = APIRouter(prefix="/media", tags=["media"])
+logger = logging.getLogger(__name__)
 
-# TODO: implement endpoints, delegating to s3.py
+ProjectMediaUploader = Annotated[
+    User,
+    Depends(require_role(*PROJECT_CREATOR_ROLES)),
+]
+
+
+@router.post("/presign-upload", response_model=PresignUploadResponse)
+def presign_project_image_upload(
+    data: PresignUploadRequest,
+    _uploader: ProjectMediaUploader,
+):
+    try:
+        return s3.generate_project_image_upload(data)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Media uploads are not configured.",
+        ) from exc
+    except s3.S3PresignError as exc:
+        logger.exception("Could not generate S3 project-image upload policy")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Media upload service is unavailable.",
+        ) from exc
+
+
+@router.post("/project-images", response_model=ProjectImageUploadResponse)
+async def upload_project_image(
+    request: Request,
+    _uploader: ProjectMediaUploader,
+    file: Annotated[UploadFile, File()],
+    project_name: Annotated[str, Form(min_length=1, max_length=255)],
+    stage_name: Annotated[str, Form(min_length=1, max_length=255)],
+    stage_position: Annotated[int, Form(ge=1, le=100)],
+):
+    """Accept an authenticated browser upload and store it in S3.
+
+    The backend relay is intentional: the configured bucket does not expose
+    browser POST CORS, and bucket-wide CORS must not be overwritten blindly.
+    """
+
+    content = await file.read(MAX_PROJECT_IMAGE_BYTES + 1)
+    await file.close()
+    try:
+        upload = PresignUploadRequest(
+            file_name=file.filename or "image",
+            content_type=file.content_type or "",
+            size_bytes=len(content),
+            project_name=project_name,
+            stage_name=stage_name,
+            stage_position=stage_position,
+        )
+        stored = await run_in_threadpool(s3.store_project_image, upload, content)
+        stable_url = request.url_for(
+            "get_project_image",
+            object_key=stored.object_key,
+        )
+        return stored.model_copy(update={"file_url": str(stable_url)})
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Choose a valid JPG, PNG, WebP or AVIF image up to 10 MB.",
+        ) from exc
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Media uploads are not configured.",
+        ) from exc
+    except s3.S3UploadError as exc:
+        logger.exception("Could not store project image in S3")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Media upload service is unavailable.",
+        ) from exc
+
+
+@router.get(
+    "/project-images/{object_key:path}",
+    name="get_project_image",
+    response_class=RedirectResponse,
+)
+def get_project_image(object_key: str):
+    """Redirect a stable project-image URL to a signed private S3 object."""
+
+    try:
+        download_url = s3.generate_project_image_download(object_key)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project image not found.") from exc
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Media downloads are not configured.",
+        ) from exc
+    except s3.S3PresignError as exc:
+        logger.exception("Could not generate S3 project-image download URL")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Media download service is unavailable.",
+        ) from exc
+
+    return RedirectResponse(
+        download_url,
+        status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+        headers={"Cache-Control": "private, no-store"},
+    )

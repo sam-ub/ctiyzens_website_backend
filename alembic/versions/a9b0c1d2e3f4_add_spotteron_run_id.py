@@ -1,7 +1,7 @@
 """Add spotteron_api.run_id FK and backfill
 
 Revision ID: a9b0c1d2e3f4
-Revises: f6a1b2c3d4e5
+Revises: b8c9d0e1f2a3
 Create Date: 2026-09-01
 
 Nullable run_id -> runs._id (many observations per run). Backfill from
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from app.db.fk_backfill import SPOTTERON_STATEMENTS
 
 revision: str = "a9b0c1d2e3f4"
-down_revision: Union[str, None] = "f6a1b2c3d4e5"
+down_revision: Union[str, None] = "b8c9d0e1f2a3"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

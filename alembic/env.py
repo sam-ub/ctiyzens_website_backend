@@ -32,19 +32,20 @@ URL-encoded (quote_plus) and routinely contain literal "%XX" sequences,
 which ConfigParser then fails to parse. Building the engine directly from
 a plain Python string sidesteps that whole class of escaping issues.
 """
+
 from logging.config import fileConfig
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from alembic import context
 from sqlalchemy import create_engine, pool
 
+from alembic import context
 from app.core.config import settings
 from app.db.base import Base
 
 # import all model modules here so their tables register on Base.metadata
 # before autogenerate compares against them.
-from app.models import aircast, hub, run, spotteron, user  # noqa: F401
+from app.models import aircast, hub, project, run, spotteron, user  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:
@@ -66,14 +67,20 @@ def _build_url() -> str:
     password = quote_plus(settings.POSTGRES_PASSWORD)
 
     if direct:
-        host, port, sslmode = settings.POSTGRES_HOST, settings.POSTGRES_PORT, "verify-full"
+        host, port, sslmode = (
+            settings.POSTGRES_HOST,
+            settings.POSTGRES_PORT,
+            "verify-full",
+        )
     else:
         host = x_args.get("host", "127.0.0.1")
         port = x_args.get("port", "15432")
         sslmode = "verify-ca"
 
     if not CA_BUNDLE_PATH.exists():
-        raise FileNotFoundError(f"Missing {CA_BUNDLE_PATH} — needed for sslmode={sslmode}")
+        raise FileNotFoundError(
+            f"Missing {CA_BUNDLE_PATH} — needed for sslmode={sslmode}"
+        )
 
     return (
         f"postgresql+psycopg2://{user_}:{password}@{host}:{port}/{settings.POSTGRES_DB}"
