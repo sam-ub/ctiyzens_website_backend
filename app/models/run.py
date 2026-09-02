@@ -26,6 +26,7 @@ from app.db.base import Base
 if TYPE_CHECKING:
     from app.models.aircast import AircastSession
     from app.models.hub import Hub
+    from app.models.spotteron import SpotteronApi
     from app.models.user import User
 
 
@@ -82,6 +83,10 @@ class Run(Base):
     aircast_sessions: Mapped[list[AircastSession]] = relationship(
         back_populates="run",
         foreign_keys="AircastSession.run_id",
+    )
+    spotteron_observations: Mapped[list[SpotteronApi]] = relationship(
+        back_populates="run",
+        foreign_keys="SpotteronApi.run_id",
     )
 
 

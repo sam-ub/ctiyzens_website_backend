@@ -174,3 +174,27 @@ AIRCAST_STATEMENTS = (
     DEVICE_HUB_BACKFILL,
     SESSION_RUN_BACKFILL,
 )
+
+# Observation -> run: spotted_at date + city -> runs.date + runs.city
+SPOTTERON_RUN_BACKFILL = text(
+    """
+    UPDATE spotteron_api s
+    SET run_id = sub._id
+    FROM (
+        SELECT lower(btrim(city)) AS city_key, date AS run_date, MIN(_id) AS _id
+        FROM runs
+        WHERE date IS NOT NULL
+          AND city IS NOT NULL
+          AND btrim(city) <> ''
+        GROUP BY 1, 2
+    ) sub
+    WHERE s.run_id IS NULL
+      AND s.spotted_at IS NOT NULL
+      AND s.city IS NOT NULL
+      AND btrim(s.city) <> ''
+      AND lower(btrim(s.city)) = sub.city_key
+      AND (s.spotted_at)::date = sub.run_date
+    """
+)
+
+SPOTTERON_STATEMENTS = (SPOTTERON_RUN_BACKFILL,)
