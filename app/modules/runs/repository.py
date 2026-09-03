@@ -389,6 +389,37 @@ async def measurement_stats_for_sessions(
     )
 
 
+async def measurement_stats_by_session(
+    db: AsyncSession,
+    session_ids: list[int],
+) -> dict[int, tuple[int, float | None, float | None, float | None]]:
+    if not session_ids:
+        return {}
+    result = await db.execute(
+        select(
+            AircastSessionMeasurement.session_id,
+            func.count(AircastSessionMeasurement.pm2_5),
+            func.avg(AircastSessionMeasurement.pm2_5),
+            func.max(AircastSessionMeasurement.pm2_5),
+            func.min(AircastSessionMeasurement.pm2_5),
+        )
+        .where(
+            AircastSessionMeasurement.session_id.in_(session_ids),
+            AircastSessionMeasurement.pm2_5.is_not(None),
+        )
+        .group_by(AircastSessionMeasurement.session_id)
+    )
+    return {
+        int(session_id): (
+            int(count or 0),
+            float(mean) if mean is not None else None,
+            float(maximum) if maximum is not None else None,
+            float(minimum) if minimum is not None else None,
+        )
+        for session_id, count, mean, maximum, minimum in result.all()
+    }
+
+
 async def peak_measurement_for_sessions(
     db: AsyncSession,
     session_ids: list[int],

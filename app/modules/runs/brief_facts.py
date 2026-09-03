@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from collections import Counter
+from typing import Any
 
-from app.modules.runs.schemas import TagCount
+from app.modules.runs.schemas import ObservationHighlight, TagCount
 
 AQI_BANDS: tuple[tuple[float, str], ...] = (
     (12.0, "Good"),
@@ -16,6 +17,7 @@ SPOTTERON_MEDIA_BASE = "https://dl.spotteron.com/m/s/"
 MAX_SNIPPETS = 8
 MAX_TAGS = 8
 MAX_PHOTOS = 5
+MAX_HIGHLIGHTS = 3
 
 
 def aqi_band(value: float | None) -> str | None:
@@ -84,6 +86,47 @@ def rounded(value: float | None, digits: int = 1) -> float | None:
 def display_name(first: str | None, last: str | None) -> str | None:
     name = " ".join(part for part in (first, last) if part)
     return name or None
+
+
+def highlights(
+    rows: list[Any],
+    *,
+    positive: bool,
+    limit: int = MAX_HIGHLIGHTS,
+) -> list[ObservationHighlight]:
+    """Pick a few observations to show as evidence cards.
+
+    Rows carrying a photo come first — the brief leads with what the
+    participants actually captured, and a card without an image is a weaker
+    exhibit than one with it.
+    """
+    candidates: list[tuple[bool, ObservationHighlight]] = []
+    for row in rows:
+        raw = row.positive_features_spot if positive else row.negative_features_spot
+        tags = parse_pg_text_array(raw)
+        if not tags:
+            continue
+        image = spotteron_image_url(row.image)
+        if image is None:
+            for path in row.images_path or []:
+                image = spotteron_image_url(path)
+                if image:
+                    break
+        description = (row.description or "").strip() or None
+        candidates.append(
+            (
+                image is not None,
+                ObservationHighlight(
+                    root_id=row.root_id,
+                    description=description,
+                    image_url=image,
+                    tags=tags[:3],
+                    spotted_at=row.spotted_at,
+                ),
+            )
+        )
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return [highlight for _, highlight in candidates[:limit]]
 
 
 def spotteron_image_url(path: str | None) -> str | None:

@@ -1,4 +1,4 @@
-"""Build an unbranded insight-brief PowerPoint from facts + narrative."""
+"""Build a Cityzens insight-brief PowerPoint from facts + narrative."""
 from __future__ import annotations
 
 import io
@@ -6,12 +6,19 @@ import re
 from datetime import date, datetime, time
 
 from pptx import Presentation
+from pptx.chart.data import ChartData
+from pptx.dml.color import RGBColor
+from pptx.enum.chart import XL_CHART_TYPE
+from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Pt
 
 from app.modules.runs.schemas import BriefFactsOut, BriefNarrative
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+NAVY = RGBColor(1, 19, 67)
+ORANGE = RGBColor(244, 123, 32)
+MUTED = RGBColor(91, 103, 125)
 
 
 def filename_for(facts: BriefFactsOut) -> str:
@@ -29,6 +36,12 @@ def _when(value_date: date | None, value_time: time | None) -> str:
 
 
 def _add_title(slide, title: str, subtitle: str | None = None) -> None:
+    accent = slide.shapes.add_shape(
+        MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), Inches(0.16), Inches(7.5)
+    )
+    accent.fill.solid()
+    accent.fill.fore_color.rgb = ORANGE
+    accent.line.fill.background()
     box = slide.shapes.add_textbox(Inches(0.6), Inches(0.35), Inches(12.1), Inches(1.1))
     frame = box.text_frame
     frame.word_wrap = True
@@ -36,15 +49,19 @@ def _add_title(slide, title: str, subtitle: str | None = None) -> None:
     run.text = title
     run.font.size = Pt(28)
     run.font.bold = True
+    run.font.color.rgb = NAVY
     if subtitle:
         extra = frame.add_paragraph()
         extra_run = extra.add_run()
         extra_run.text = subtitle
         extra_run.font.size = Pt(14)
+        extra_run.font.color.rgb = ORANGE
 
 
-def _add_body(slide, lines: list[str], *, top: float = 1.6) -> None:
-    box = slide.shapes.add_textbox(Inches(0.6), Inches(top), Inches(12.1), Inches(5.4))
+def _add_body(
+    slide, lines: list[str], *, top: float = 1.6, width: float = 12.1
+) -> None:
+    box = slide.shapes.add_textbox(Inches(0.6), Inches(top), Inches(width), Inches(5.4))
     frame = box.text_frame
     frame.word_wrap = True
     for index, line in enumerate(lines):
@@ -53,13 +70,70 @@ def _add_body(slide, lines: list[str], *, top: float = 1.6) -> None:
         run = paragraph.add_run()
         run.text = line
         run.font.size = Pt(16)
+        run.font.color.rgb = MUTED
+
+
+def _add_sensor_chart(slide, sensor) -> None:
+    if len(sensor.readings) < 2:
+        _add_body(slide, ["No chart readings were available for this sensor."], top=3.2)
+        return
+    chart_data = ChartData()
+    chart_data.categories = [
+        point.time.strftime("%H:%M") for point in sensor.readings
+    ]
+    chart_data.add_series("PM2.5", [point.pm2_5 for point in sensor.readings])
+    chart = slide.shapes.add_chart(
+        XL_CHART_TYPE.LINE,
+        Inches(0.75),
+        Inches(2.45),
+        Inches(11.85),
+        Inches(4.25),
+        chart_data,
+    ).chart
+    chart.has_legend = False
+    chart.value_axis.has_title = True
+    chart.value_axis.axis_title.text_frame.text = "PM2.5 (µg/m³)"
+    chart.value_axis.minimum_scale = 0
+    chart.category_axis.tick_labels.font.size = Pt(9)
+    chart.value_axis.tick_labels.font.size = Pt(9)
+    series = chart.series[0]
+    series.format.line.color.rgb = ORANGE
+    series.format.line.width = Pt(2.25)
 
 
 def _bullets(items: list[str]) -> list[str]:
     return [f"• {item}" for item in items]
 
 
-def build_pptx(facts: BriefFactsOut, narrative: BriefNarrative) -> bytes:
+def _add_picture(slide, image: bytes, left: float, top: float, width: float, height: float) -> bool:
+    """Place an image, reporting whether Pillow could decode it."""
+    try:
+        slide.shapes.add_picture(
+            io.BytesIO(image), Inches(left), Inches(top), width=Inches(width), height=Inches(height)
+        )
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _highlight_lines(highlights) -> list[str]:
+    lines = []
+    for highlight in highlights:
+        text = ", ".join(highlight.tags) or "tagged observation"
+        description = (highlight.description or "").strip()
+        if description:
+            text = f"{text} — {description[:120]}"
+        lines.append(f"• {text}")
+    return lines
+
+
+def build_pptx(
+    facts: BriefFactsOut,
+    narrative: BriefNarrative,
+    *,
+    observation_images: list[bytes] | None = None,
+    cover_image: bytes | None = None,
+) -> bytes:
     presentation = Presentation()
     presentation.slide_width = Inches(13.333)
     presentation.slide_height = Inches(7.5)
@@ -70,36 +144,63 @@ def build_pptx(facts: BriefFactsOut, narrative: BriefNarrative) -> bytes:
     hub = facts.hub_name or facts.city or "Unassigned hub"
 
     cover = presentation.slides.add_slide(blank)
-    _add_title(cover, narrative.headline, "Cityzens insight brief")
+    _add_title(cover, facts.run_name or f"Run {facts.run_id}", "Cityzens insight brief")
+    cover_has_image = cover_image is not None and _add_picture(
+        cover, cover_image, left=7.15, top=1.75, width=5.45, height=4.1
+    )
     _add_body(
         cover,
         [
-            facts.run_name or f"Run {facts.run_id}",
+            narrative.headline,
             _when(facts.date, facts.starting_time),
             f"{hub} · {where}",
             facts.project_name or "",
         ],
         top=2.0,
+        width=6.1 if cover_has_image else 12.1,
     )
 
-    activity = presentation.slides.add_slide(blank)
-    _add_title(activity, "The activation", facts.run_name)
-    activity_lines = [
-        facts.run_description or "No description was recorded for this run.",
-        f"Participants: {facts.participant_count}",
-        f"Distance: {facts.distance_km} km" if facts.distance_km is not None else "Distance: not recorded",
-        f"Start: {facts.starting_address or 'not recorded'}",
-        f"Organised by: {facts.organiser_name or 'not recorded'}",
-        f"Sensors: {air.sensor_count}" + (f" ({', '.join(air.sensor_names)})" if air.sensor_names else ""),
-    ]
-    _add_body(activity, activity_lines)
+    introduction = presentation.slides.add_slide(blank)
+    _add_title(introduction, "Introduction to the run", facts.run_name)
+    introduction_has_image = cover_image is not None and _add_picture(
+        introduction, cover_image, left=8.05, top=1.75, width=4.55, height=3.4
+    )
+    _add_body(
+        introduction,
+        [
+            narrative.what_we_did,
+            f"When: {_when(facts.date, facts.starting_time)}",
+            f"Where: {facts.starting_address or where}",
+            f"Participants: {facts.participant_count}",
+            f"Organised by: {facts.organiser_name or 'not recorded'}",
+            f"Purpose: {facts.run_description or 'No run description was recorded.'}",
+        ],
+        width=7.0 if introduction_has_image else 12.1,
+    )
 
-    did = presentation.slides.add_slide(blank)
-    _add_title(did, "What we did")
-    _add_body(did, [narrative.what_we_did])
+    methodology = presentation.slides.add_slide(blank)
+    _add_title(methodology, "Methodology", "How the evidence was collected")
+    methodology_lines = [
+        f"Participants: {facts.participant_count}",
+        f"Portable sensors: {air.sensor_count}",
+        f"PM2.5 readings: {air.readings_count:,}",
+        f"Mobile app observations: {observations.total}",
+        (
+            f"Monitoring duration: {air.duration_minutes} minutes"
+            if air.duration_minutes is not None
+            else "Monitoring duration: not recorded"
+        ),
+        "",
+        "Readings by sensor:",
+        *[
+            f"• {sensor.name}: {sensor.readings_count:,} readings"
+            for sensor in air.sensors
+        ],
+    ]
+    _add_body(methodology, methodology_lines)
 
     air_slide = presentation.slides.add_slide(blank)
-    _add_title(air_slide, "Air quality snapshot")
+    _add_title(air_slide, "Air-quality evidence", "Summary across all sensors")
     if air.has_data:
         peak = air.peak
         peak_line = "Peak reading not isolated."
@@ -127,34 +228,73 @@ def build_pptx(facts: BriefFactsOut, narrative: BriefNarrative) -> bytes:
             ["No AirBeam readings were linked to this run.", "Do not infer air quality numbers."],
         )
 
+    for index, sensor in enumerate(air.sensors, start=1):
+        sensor_slide = presentation.slides.add_slide(blank)
+        _add_title(
+            sensor_slide,
+            sensor.name,
+            f"Sensor {index} · PM2.5 through the activation",
+        )
+        summary = sensor_slide.shapes.add_textbox(
+            Inches(0.75), Inches(1.55), Inches(11.85), Inches(0.55)
+        )
+        summary_run = summary.text_frame.paragraphs[0].add_run()
+        summary_run.text = (
+            f"Mean {sensor.mean_pm2_5 if sensor.mean_pm2_5 is not None else '—'} µg/m³     "
+            f"Peak {sensor.max_pm2_5 if sensor.max_pm2_5 is not None else '—'} µg/m³     "
+            f"Range {sensor.min_pm2_5 if sensor.min_pm2_5 is not None else '—'}–"
+            f"{sensor.max_pm2_5 if sensor.max_pm2_5 is not None else '—'} µg/m³     "
+            f"{sensor.readings_count:,} readings"
+        )
+        summary_run.font.size = Pt(15)
+        summary_run.font.bold = True
+        summary_run.font.color.rgb = NAVY
+        _add_sensor_chart(sensor_slide, sensor)
+
     noticed = presentation.slides.add_slide(blank)
-    _add_title(noticed, "What people noticed")
+    _add_title(noticed, "What people observed", "Mobile app evidence")
+    observation_images = observation_images or []
     if observations.has_data:
-        tags = [f"{item.label} ({item.count})" for item in observations.negative_tags[:5]]
-        pos = [f"{item.label} ({item.count})" for item in observations.positive_tags[:5]]
+        negative = [f"{item.label} ({item.count})" for item in observations.negative_tags[:5]]
+        positive = [f"{item.label} ({item.count})" for item in observations.positive_tags[:5]]
         _add_body(
             noticed,
             [
                 narrative.lived_experience,
                 f"Observations: {observations.total}",
-                f"Concerns: {', '.join(tags) or 'none tagged'}",
-                f"Assets: {', '.join(pos) or 'none tagged'}",
+                f"What is working: {', '.join(positive) or 'none tagged'}",
+                *_highlight_lines(observations.positive_highlights),
+                f"What needs attention: {', '.join(negative) or 'none tagged'}",
+                *_highlight_lines(observations.negative_highlights),
             ],
+            width=5.5 if observation_images else 12.1,
         )
+        for index, image in enumerate(observation_images[:4]):
+            _add_picture(
+                noticed,
+                image,
+                left=6.45 + (index % 2) * 3.05,
+                top=1.65 + (index // 2) * 2.45,
+                width=2.8,
+                height=2.2,
+            )
     else:
         _add_body(noticed, [narrative.lived_experience, "No Spotteron observations were linked to this run."])
 
-    findings = presentation.slides.add_slide(blank)
-    _add_title(findings, "Findings")
-    _add_body(findings, _bullets(narrative.findings))
-
-    recs = presentation.slides.add_slide(blank)
-    _add_title(recs, "Recommendations")
-    _add_body(recs, _bullets(narrative.recommendations))
-
-    ask = presentation.slides.add_slide(blank)
-    _add_title(ask, "Ask")
-    _add_body(ask, [narrative.ask])
+    summary_slide = presentation.slides.add_slide(blank)
+    _add_title(summary_slide, "Summary and recommendations")
+    _add_body(
+        summary_slide,
+        [
+            "What the evidence shows",
+            *_bullets(narrative.findings),
+            "",
+            "Recommended actions",
+            *_bullets(narrative.recommendations),
+            "",
+            f"Next step: {narrative.ask}",
+        ],
+    )
 
     close = presentation.slides.add_slide(blank)
     _add_title(close, "Notes")

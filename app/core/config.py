@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     LLM_API_KEY: str = ""
     PINECONE_API_KEY: str = ""
     PINECONE_INDEX: str = ""
+    GROQ_API_KEY: str = ""
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.6-flash"
 
