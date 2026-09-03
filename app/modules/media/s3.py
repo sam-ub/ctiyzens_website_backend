@@ -44,6 +44,10 @@ class S3PresignError(RuntimeError):
     """Raised when AWS cannot generate an upload policy."""
 
 
+class S3DownloadError(RuntimeError):
+    """Raised when an object cannot be read back out of S3."""
+
+
 class S3UploadError(RuntimeError):
     """Raised when AWS cannot store an uploaded project image."""
 
@@ -244,6 +248,22 @@ def store_run_image(
         object_key=object_key,
         file_url=_object_url(object_key),
     )
+
+
+def fetch_run_image(object_key: str) -> bytes:
+    """Read a run image out of S3 for server-side embedding, e.g. in a brief."""
+    validated_key = validate_run_image_key(object_key)
+    try:
+        response = get_s3_client().get_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=validated_key,
+        )
+        content = response["Body"].read(MAX_RUN_IMAGE_BYTES + 1)
+    except (BotoCoreError, ClientError) as exc:
+        raise S3DownloadError("Could not read the S3 object.") from exc
+    if not content or len(content) > MAX_RUN_IMAGE_BYTES:
+        raise S3DownloadError("Run image is empty or larger than the upload limit.")
+    return content
 
 
 def generate_run_image_download(object_key: str) -> str:

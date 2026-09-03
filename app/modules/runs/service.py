@@ -3,12 +3,16 @@ Business logic for the runs module.
 """
 import datetime
 import json
+import logging
 import math
 import secrets
 from collections import Counter, defaultdict
 from itertools import pairwise
+from urllib.parse import unquote
 
+import httpx
 from fastapi import BackgroundTasks
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +24,7 @@ from app.core.exceptions import (
 )
 from app.models.run import Run, RunBooking, RunInvitation
 from app.models.user import Role, User
+from app.modules.media import s3
 from app.modules.runs import brief_facts, brief_llm, brief_pptx, repository
 from app.modules.runs.schemas import (
     AirQualityFacts,
@@ -45,14 +50,19 @@ from app.modules.runs.schemas import (
     RunOut,
     RunReadingsOut,
     RunUpdate,
+    SensorFacts,
+    SensorReadingPoint,
     SessionReadingsOut,
     TagCount,
 )
 from app.tasks.email import send_run_invitation_email
 from app.tasks.spotteron import publish_run_to_spotteron
 
+logger = logging.getLogger(__name__)
+
 PUBLISHED_STATUS = "published"
 REJECTED_STATUS = "rejected"
+RUN_IMAGE_MARKER = "/media/run-images/"
 INVITATION_LIFETIME = datetime.timedelta(days=14)
 RUN_CREATOR_ROLES = {
     Role.RUN_LEADER,
@@ -727,11 +737,26 @@ def _air_quality_facts(
     maximum: float | None,
     minimum: float | None,
     peak,
+    stats_by_session,
+    sampled_measurements,
 ) -> AirQualityFacts:
     names: list[str] = []
     seen: set[str] = set()
     starts = []
     ends = []
+    readings_by_session = defaultdict(list)
+    for measurement in sampled_measurements:
+        if measurement.pm2_5 is not None:
+            readings_by_session[measurement.session_id].append(
+                SensorReadingPoint(
+                    time=measurement.time,
+                    pm2_5=brief_facts.rounded(measurement.pm2_5)
+                    or float(measurement.pm2_5),
+                    latitude=brief_facts.rounded(measurement.latitude, 5),
+                    longitude=brief_facts.rounded(measurement.longitude, 5),
+                )
+            )
+    sensor_facts: list[SensorFacts] = []
     for session in sessions:
         label = session.sensor_name or session.sensor_package_name
         if label and label not in seen:
@@ -741,6 +766,35 @@ def _air_quality_facts(
             starts.append(session.start_time_local)
         if session.end_time_local is not None:
             ends.append(session.end_time_local)
+        count, sensor_mean, sensor_max, sensor_min = stats_by_session.get(
+            session.id, (0, None, None, None)
+        )
+        sensor_duration = None
+        if session.start_time_local is not None and session.end_time_local is not None:
+            sensor_duration = max(
+                0,
+                int(
+                    (
+                        session.end_time_local - session.start_time_local
+                    ).total_seconds()
+                    // 60
+                ),
+            )
+        rounded_mean = brief_facts.rounded(sensor_mean)
+        sensor_facts.append(
+            SensorFacts(
+                session_id=session.id,
+                name=label or session.title or f"Sensor {len(sensor_facts) + 1}",
+                readings_count=count,
+                duration_minutes=sensor_duration,
+                mean_pm2_5=rounded_mean,
+                max_pm2_5=brief_facts.rounded(sensor_max),
+                min_pm2_5=brief_facts.rounded(sensor_min),
+                aqi_band=brief_facts.aqi_band(rounded_mean),
+                readings=readings_by_session.get(session.id, []),
+                has_data=count > 0,
+            )
+        )
     duration = None
     if starts and ends:
         duration = max(0, int((max(ends) - min(starts)).total_seconds() // 60))
@@ -757,6 +811,7 @@ def _air_quality_facts(
     return AirQualityFacts(
         sensor_count=len(sessions),
         sensor_names=names,
+        sensors=sensor_facts,
         readings_count=readings_count,
         duration_minutes=duration,
         mean_pm2_5=mean_pm,
@@ -795,6 +850,8 @@ def _observation_facts(rows, total: int) -> ObservationFacts:
         types=type_counts,
         snippets=snippets,
         photo_urls=photos,
+        positive_highlights=brief_facts.highlights(rows, positive=True),
+        negative_highlights=brief_facts.highlights(rows, positive=False),
         has_data=total > 0,
     )
 
@@ -810,6 +867,10 @@ async def get_brief_facts(db: AsyncSession, run_id: int) -> BriefFactsOut:
     readings_count, mean, maximum, minimum = await repository.measurement_stats_for_sessions(
         db, session_ids
     )
+    stats_by_session = await repository.measurement_stats_by_session(db, session_ids)
+    sampled_measurements = await repository.sample_measurements_per_session(
+        db, session_ids, per_session=180
+    )
     peak = await repository.peak_measurement_for_sessions(db, session_ids)
     observations_total = await repository.count_observations_for_run(db, run.id)
     observations = await repository.list_observations_for_run(
@@ -820,6 +881,7 @@ async def get_brief_facts(db: AsyncSession, run_id: int) -> BriefFactsOut:
         run_id=run.id,
         run_name=run.run_name,
         run_description=run.run_description,
+        run_image=run.run_image,
         date=run.date,
         starting_time=run.starting_time,
         city=run.city,
@@ -834,7 +896,14 @@ async def get_brief_facts(db: AsyncSession, run_id: int) -> BriefFactsOut:
         distance_km=run.run_distance,
         participant_count=counts.get(run.id, 0),
         air_quality=_air_quality_facts(
-            sessions, readings_count, mean, maximum, minimum, peak
+            sessions,
+            readings_count,
+            mean,
+            maximum,
+            minimum,
+            peak,
+            stats_by_session,
+            sampled_measurements,
         ),
         observations=_observation_facts(observations, observations_total),
     )
@@ -846,11 +915,50 @@ async def draft_brief(db: AsyncSession, run_id: int) -> BriefDraftOut:
     return BriefDraftOut(facts=facts, narrative=narrative)
 
 
+async def _cover_image(url: str | None) -> bytes | None:
+    """Read the run's own image straight from S3, skipping the media redirect."""
+    if not url or RUN_IMAGE_MARKER not in url:
+        return None
+    object_key = unquote(url.split(RUN_IMAGE_MARKER, 1)[1].split("?", 1)[0])
+    try:
+        return await run_in_threadpool(s3.fetch_run_image, object_key)
+    except (ValueError, s3.S3ConfigurationError, s3.S3DownloadError):
+        logger.warning("Could not read the run image for the brief cover", exc_info=True)
+        return None
+
+
 async def export_brief(
     db: AsyncSession,
     run_id: int,
     narrative: BriefNarrative,
 ) -> tuple[bytes, str]:
     facts = await get_brief_facts(db, run_id)
-    payload = brief_pptx.build_pptx(facts, narrative)
+    cover_image = await _cover_image(facts.run_image)
+    observation_images: list[bytes] = []
+    safe_urls = [
+        url
+        for url in facts.observations.photo_urls[:4]
+        if url.startswith("https://dl.spotteron.com/")
+    ]
+    if safe_urls:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            for url in safe_urls:
+                try:
+                    response = await client.get(url)
+                    content_type = response.headers.get("content-type", "")
+                    if (
+                        response.is_success
+                        and content_type.startswith("image/")
+                        and len(response.content) <= 8_000_000
+                    ):
+                        observation_images.append(response.content)
+                except httpx.HTTPError:
+                    # Photos support the evidence but must never block export.
+                    continue
+    payload = brief_pptx.build_pptx(
+        facts,
+        narrative,
+        observation_images=observation_images,
+        cover_image=cover_image,
+    )
     return payload, brief_pptx.filename_for(facts)

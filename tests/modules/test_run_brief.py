@@ -1,6 +1,7 @@
 import datetime
+from types import SimpleNamespace
 
-from app.modules.runs.brief_facts import aqi_band, parse_pg_text_array, rounded
+from app.modules.runs.brief_facts import aqi_band, highlights, parse_pg_text_array, rounded
 from app.modules.runs.brief_llm import _extract_text
 from app.modules.runs.brief_pptx import build_pptx, filename_for
 from app.modules.runs.schemas import (
@@ -8,6 +9,9 @@ from app.modules.runs.schemas import (
     BriefFactsOut,
     BriefNarrative,
     ObservationFacts,
+    ObservationHighlight,
+    SensorFacts,
+    SensorReadingPoint,
 )
 
 
@@ -35,9 +39,58 @@ def test_rounded_one_decimal() -> None:
 
 def test_extract_text_strips_json_fences() -> None:
     text = _extract_text(
-        {"candidates": [{"content": {"parts": [{"text": '```json\n{"headline": "Hi"}\n```'}]}}]}
+        {
+            "choices": [
+                {
+                    "message": {
+                        "content": '```json\n{"headline": "Hi"}\n```',
+                    }
+                }
+            ]
+        }
     )
     assert text == '{"headline": "Hi"}'
+
+
+def _observation_row(root_id: int, **overrides) -> SimpleNamespace:
+    row = {
+        "root_id": root_id,
+        "description": None,
+        "image": None,
+        "images_path": None,
+        "positive_features_spot": None,
+        "negative_features_spot": None,
+        "spotted_at": None,
+    }
+    row.update(overrides)
+    return SimpleNamespace(**row)
+
+
+def test_highlights_lead_with_photographed_observations() -> None:
+    rows = [
+        _observation_row(1, negative_features_spot="{Traffic}"),
+        _observation_row(2, positive_features_spot="{Shade}"),
+        _observation_row(
+            3,
+            negative_features_spot='{Waste,"Broken pavement",Noise,Fumes}',
+            images_path=["media/kerb.jpg"],
+            description="  Bags of waste on the kerb.  ",
+        ),
+    ]
+
+    negatives = highlights(rows, positive=False)
+
+    assert [item.root_id for item in negatives] == [3, 1]
+    assert negatives[0].image_url.endswith("media/kerb.jpg")
+    assert negatives[0].description == "Bags of waste on the kerb."
+    assert negatives[0].tags == ["Waste", "Broken pavement", "Noise"]
+    assert [item.root_id for item in highlights(rows, positive=True)] == [2]
+
+
+def test_highlights_respect_the_limit() -> None:
+    rows = [_observation_row(index, positive_features_spot="{Trees}") for index in range(6)]
+
+    assert len(highlights(rows, positive=True)) == 3
 
 
 def test_narrative_accepts_newline_findings() -> None:
@@ -73,6 +126,33 @@ def _facts() -> BriefFactsOut:
         air_quality=AirQualityFacts(
             sensor_count=2,
             sensor_names=["AirBeam-1"],
+            sensors=[
+                SensorFacts(
+                    session_id=1,
+                    name="AirBeam-1",
+                    readings_count=2,
+                    duration_minutes=10,
+                    mean_pm2_5=20.0,
+                    max_pm2_5=30.0,
+                    min_pm2_5=10.0,
+                    aqi_band="Moderate",
+                    readings=[
+                        SensorReadingPoint(
+                            time=datetime.datetime(
+                                2026, 8, 9, 7, 30, tzinfo=datetime.UTC
+                            ),
+                            pm2_5=10.0,
+                        ),
+                        SensorReadingPoint(
+                            time=datetime.datetime(
+                                2026, 8, 9, 7, 40, tzinfo=datetime.UTC
+                            ),
+                            pm2_5=30.0,
+                        ),
+                    ],
+                    has_data=True,
+                )
+            ],
             readings_count=1200,
             duration_minutes=48,
             mean_pm2_5=28.4,
@@ -84,6 +164,12 @@ def _facts() -> BriefFactsOut:
         observations=ObservationFacts(
             total=18,
             snippets=["Heavy traffic at the junction."],
+            positive_highlights=[
+                ObservationHighlight(root_id=7, tags=["Shade"], description="Tree cover here.")
+            ],
+            negative_highlights=[
+                ObservationHighlight(root_id=8, tags=["Waste"], description=None)
+            ],
             has_data=True,
         ),
     )

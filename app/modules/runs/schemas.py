@@ -312,9 +312,30 @@ class PeakReading(BaseModel):
     air_quality: str | None = None
 
 
+class SensorReadingPoint(BaseModel):
+    time: datetime.datetime
+    pm2_5: float
+    latitude: float | None = None
+    longitude: float | None = None
+
+
+class SensorFacts(BaseModel):
+    session_id: int
+    name: str
+    readings_count: int = 0
+    duration_minutes: int | None = None
+    mean_pm2_5: float | None = None
+    max_pm2_5: float | None = None
+    min_pm2_5: float | None = None
+    aqi_band: str | None = None
+    readings: list[SensorReadingPoint] = Field(default_factory=list)
+    has_data: bool = False
+
+
 class AirQualityFacts(BaseModel):
     sensor_count: int = 0
     sensor_names: list[str] = Field(default_factory=list)
+    sensors: list[SensorFacts] = Field(default_factory=list)
     readings_count: int = 0
     duration_minutes: int | None = None
     mean_pm2_5: float | None = None
@@ -325,6 +346,14 @@ class AirQualityFacts(BaseModel):
     has_data: bool = False
 
 
+class ObservationHighlight(BaseModel):
+    root_id: int
+    description: str | None = None
+    image_url: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    spotted_at: datetime.datetime | None = None
+
+
 class ObservationFacts(BaseModel):
     total: int = 0
     positive_tags: list[TagCount] = Field(default_factory=list)
@@ -332,6 +361,8 @@ class ObservationFacts(BaseModel):
     types: list[TagCount] = Field(default_factory=list)
     snippets: list[str] = Field(default_factory=list)
     photo_urls: list[str] = Field(default_factory=list)
+    positive_highlights: list[ObservationHighlight] = Field(default_factory=list)
+    negative_highlights: list[ObservationHighlight] = Field(default_factory=list)
     has_data: bool = False
 
 
@@ -339,6 +370,7 @@ class BriefFactsOut(BaseModel):
     run_id: int
     run_name: str | None = None
     run_description: str | None = None
+    run_image: str | None = None
     date: datetime.date | None = None
     starting_time: datetime.time | None = None
     city: str | None = None
