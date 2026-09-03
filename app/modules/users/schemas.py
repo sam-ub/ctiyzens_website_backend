@@ -1,7 +1,29 @@
 """
 Pydantic schemas for the users module.
 """
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
+
+
+class UserListItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    first_name: str
+    last_name: str
+    email: str
+    whatsapp_number: str | None
+    hub_id: int | None
+    role: str
+    runner: bool
+    run_tracker: bool
+    run_leader: bool
+
+
+class PeopleSummaryOut(BaseModel):
+    total: int
+    runners: int
+    run_trackers: int
+    run_leaders: int
 
 
 class LeadershipStats(BaseModel):

@@ -8,6 +8,13 @@ Endpoints (planned):
 """
 from fastapi import APIRouter
 
+from app.core.deps import DbSession
+from app.modules.hubs import service
+from app.modules.hubs.schemas import HubOut
+
 router = APIRouter(prefix="/hubs", tags=["hubs"])
 
-# TODO: implement endpoints, gated with app.core.deps.require_role
+
+@router.get("", response_model=list[HubOut])
+async def list_hubs(db: DbSession):
+    return await service.list_hubs(db)

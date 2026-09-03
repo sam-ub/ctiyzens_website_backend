@@ -3,12 +3,15 @@ Business logic for the users module.
 """
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import PermissionDeniedError
 from app.models.user import Role, User
 from app.modules.users import repository
 from app.modules.users.schemas import (
     HubOverviewStats,
     LeadershipStats,
     NetworkOverviewStats,
+    PeopleSummaryOut,
+    UserListItem,
     UserStatsOut,
 )
 
@@ -25,6 +28,60 @@ _LEADERSHIP_ROLES = {
 }
 _HUB_ROLES = {Role.HUB_COORDINATOR}
 _NETWORK_ROLES = {Role.HUB_SUPERVISOR, Role.COMMS, Role.ADMIN}
+_USER_SEARCH_ROLES = {Role.HUB_COORDINATOR, Role.HUB_SUPERVISOR, Role.ADMIN}
+
+
+def _user_directory_hub(user: User, requested_hub_id: int | None) -> int | None:
+    if user.role not in _USER_SEARCH_ROLES:
+        raise PermissionDeniedError()
+    if user.role == Role.HUB_COORDINATOR:
+        if user.hub_id is None:
+            raise PermissionDeniedError("Your profile is not linked to a hub.")
+        if requested_hub_id is not None and requested_hub_id != user.hub_id:
+            raise PermissionDeniedError("You may only view people in your own hub.")
+        return user.hub_id
+    return requested_hub_id
+
+
+async def list_users(
+    db: AsyncSession,
+    user: User,
+    *,
+    query: str | None,
+    hub_id: int | None,
+    role: Role | None,
+    limit: int,
+    offset: int,
+) -> list[UserListItem]:
+    scoped_hub_id = _user_directory_hub(user, hub_id)
+    users = await repository.list_users(
+        db,
+        query=query,
+        hub_id=scoped_hub_id,
+        role=role,
+        limit=limit,
+        offset=offset,
+    )
+    return [UserListItem.model_validate(item) for item in users]
+
+
+async def get_people_summary(
+    db: AsyncSession,
+    user: User,
+    *,
+    hub_id: int | None,
+) -> PeopleSummaryOut:
+    scoped_hub_id = _user_directory_hub(user, hub_id)
+    total, runners, run_trackers, run_leaders = await repository.people_summary(
+        db,
+        hub_id=scoped_hub_id,
+    )
+    return PeopleSummaryOut(
+        total=total,
+        runners=runners,
+        run_trackers=run_trackers,
+        run_leaders=run_leaders,
+    )
 
 
 async def get_me_stats(db: AsyncSession, user: User) -> UserStatsOut:

@@ -20,12 +20,37 @@ PROJECT_CREATOR_ROLES: tuple[Role, ...] = (
     Role.COMMS,
 )
 
-# Coarse-grained example — refine per endpoint as modules are built out.
+RUN_CREATOR_ROLES: tuple[Role, ...] = (
+    Role.RUN_LEADER,
+    Role.HUB_COORDINATOR,
+    Role.HUB_SUPERVISOR,
+    Role.ADMIN,
+)
+RUN_APPROVER_ROLES: tuple[Role, ...] = (
+    Role.HUB_COORDINATOR,
+    Role.HUB_SUPERVISOR,
+    Role.ADMIN,
+)
+RUN_STAFF_ROLES = RUN_APPROVER_ROLES
+BRIEF_GENERATOR_ROLES: tuple[Role, ...] = (
+    Role.RUN_LEADER,
+    Role.HUB_COORDINATOR,
+    Role.HUB_SUPERVISOR,
+    Role.COMMS,
+    Role.ADMIN,
+)
+
 PERMISSIONS: dict[str, set[Role]] = {
     "admin:full_access": {Role.ADMIN},
     "hubs:manage": {Role.ADMIN, Role.HUB_SUPERVISOR, Role.HUB_COORDINATOR},
-    "runs:manage": {Role.ADMIN, Role.HUB_SUPERVISOR, Role.RUN_LEADER},
+    "runs:create": set(RUN_CREATOR_ROLES),
+    "runs:edit": set(RUN_CREATOR_ROLES),
+    "runs:approve": set(RUN_APPROVER_ROLES),
+    "runs:manage_participants": set(RUN_STAFF_ROLES),
+    "runs:join": set(Role),
     "runs:track": {Role.ADMIN, Role.RUN_LEADER, Role.RUN_TRACKER},
     "comms:manage": {Role.ADMIN, Role.COMMS},
+    "users:search": {Role.ADMIN, Role.HUB_SUPERVISOR, Role.HUB_COORDINATOR},
     "projects:create": set(PROJECT_CREATOR_ROLES),
+    "runs:generate_brief": set(BRIEF_GENERATOR_ROLES),
 }

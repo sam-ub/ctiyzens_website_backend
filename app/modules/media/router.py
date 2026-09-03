@@ -22,11 +22,14 @@ from app.models.user import User
 from app.modules.media import s3
 from app.modules.media.schemas import (
     MAX_PROJECT_IMAGE_BYTES,
+    MAX_RUN_IMAGE_BYTES,
     PresignUploadRequest,
     PresignUploadResponse,
     ProjectImageUploadResponse,
+    RunImageUploadRequest,
+    RunImageUploadResponse,
 )
-from app.modules.rbac.permissions import PROJECT_CREATOR_ROLES
+from app.modules.rbac.permissions import PROJECT_CREATOR_ROLES, RUN_CREATOR_ROLES
 
 router = APIRouter(prefix="/media", tags=["media"])
 logger = logging.getLogger(__name__)
@@ -34,6 +37,10 @@ logger = logging.getLogger(__name__)
 ProjectMediaUploader = Annotated[
     User,
     Depends(require_role(*PROJECT_CREATOR_ROLES)),
+]
+RunMediaUploader = Annotated[
+    User,
+    Depends(require_role(*RUN_CREATOR_ROLES)),
 ]
 
 
@@ -136,6 +143,73 @@ def get_project_image(object_key: str):
             "Media download service is unavailable.",
         ) from exc
 
+    return RedirectResponse(
+        download_url,
+        status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@router.post("/run-images", response_model=RunImageUploadResponse)
+async def upload_run_image(
+    request: Request,
+    _uploader: RunMediaUploader,
+    file: Annotated[UploadFile, File()],
+    run_name: Annotated[str, Form(min_length=1, max_length=255)],
+):
+    content = await file.read(MAX_RUN_IMAGE_BYTES + 1)
+    await file.close()
+    try:
+        upload = RunImageUploadRequest(
+            file_name=file.filename or "image",
+            content_type=file.content_type or "",
+            size_bytes=len(content),
+            run_name=run_name,
+        )
+        stored = await run_in_threadpool(s3.store_run_image, upload, content)
+        stable_url = request.url_for("get_run_image", object_key=stored.object_key)
+        return stored.model_copy(update={"file_url": str(stable_url)})
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Choose a valid JPG, PNG, WebP or AVIF image up to 10 MB.",
+        ) from exc
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Media uploads are not configured.",
+        ) from exc
+    except s3.S3UploadError as exc:
+        logger.exception("Could not store run image in S3")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Media upload service is unavailable.",
+        ) from exc
+
+
+@router.get(
+    "/run-images/{object_key:path}",
+    name="get_run_image",
+    response_class=RedirectResponse,
+)
+def get_run_image(object_key: str):
+    try:
+        download_url = s3.generate_run_image_download(object_key)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Run image not found.") from exc
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Media downloads are not configured.",
+        ) from exc
+    except s3.S3PresignError as exc:
+        logger.exception("Could not generate S3 run-image download URL")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Media download service is unavailable.",
+        ) from exc
     return RedirectResponse(
         download_url,
         status_code=status.HTTP_307_TEMPORARY_REDIRECT,

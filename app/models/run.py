@@ -18,7 +18,20 @@ from __future__ import annotations
 import datetime
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Date, DateTime, Double, ForeignKey, Integer, String, Text, Time, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    Double,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    Time,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -80,6 +93,13 @@ class Run(Base):
     cct_modified: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime)
     cct_single_post_id: Mapped[Optional[int]] = mapped_column(Integer)
     cct_slug: Mapped[Optional[str]] = mapped_column(Text)
+    # Spotteron activity created when this run is first published.
+    spotteron_activity_id: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        nullable=True,
+        unique=True,
+        index=True,
+    )
 
     hub: Mapped[Optional[Hub]] = relationship(back_populates="runs", foreign_keys=[hub_ref_id])
     organiser: Mapped[Optional[User]] = relationship(
@@ -91,6 +111,10 @@ class Run(Base):
         foreign_keys=[project_id],
     )
     bookings: Mapped[list[RunBooking]] = relationship(back_populates="run")
+    invitations: Mapped[list[RunInvitation]] = relationship(
+        back_populates="run",
+        cascade="all, delete-orphan",
+    )
     aircast_sessions: Mapped[list[AircastSession]] = relationship(
         back_populates="run",
         foreign_keys="AircastSession.run_id",
@@ -105,6 +129,22 @@ class RunBooking(Base):
     __tablename__ = "run_bookings"
     __table_args__ = (
         UniqueConstraint("runner_user_id", "run_post_id", name="unique_booking_combination"),
+        Index(
+            "uq_run_bookings_run_runner",
+            "run_id",
+            "runner_id",
+            unique=True,
+            postgresql_where=text("run_id IS NOT NULL AND runner_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_run_bookings_run_guest_email",
+            "run_id",
+            text("lower(email_address)"),
+            unique=True,
+            postgresql_where=text(
+                "run_id IS NOT NULL AND runner_id IS NULL AND email_address IS NOT NULL"
+            ),
+        ),
     )
 
     id: Mapped[int] = mapped_column("_id", Integer, primary_key=True)
@@ -137,3 +177,45 @@ class RunBooking(Base):
 
     run: Mapped[Optional[Run]] = relationship(back_populates="bookings", foreign_keys=[run_id])
     runner: Mapped[Optional[User]] = relationship(back_populates="run_bookings", foreign_keys=[runner_id])
+
+
+class RunInvitation(Base):
+    """One-time invitation for an email address that has no user account."""
+
+    __tablename__ = "run_invitations"
+    __table_args__ = (
+        UniqueConstraint("token", name="uq_run_invitations_token"),
+        UniqueConstraint("run_id", "email_normalized", name="uq_run_invitations_run_email"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[int] = mapped_column(
+        ForeignKey("runs._id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    email_normalized: Mapped[str] = mapped_column(String(255), nullable=False)
+    token: Mapped[str] = mapped_column(String(128), nullable=False)
+    expires_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+    )
+    used_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(timezone=True))
+    created_by_id: Mapped[int] = mapped_column(
+        ForeignKey("user_profiles.id"),
+        nullable=False,
+        index=True,
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+    is_revoked: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("false"),
+    )
+
+    run: Mapped[Run] = relationship(back_populates="invitations")

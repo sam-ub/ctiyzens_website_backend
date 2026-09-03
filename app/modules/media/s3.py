@@ -17,9 +17,12 @@ from botocore.exceptions import BotoCoreError, ClientError
 from app.core.config import settings
 from app.modules.media.schemas import (
     MAX_PROJECT_IMAGE_BYTES,
+    MAX_RUN_IMAGE_BYTES,
     PresignUploadRequest,
     PresignUploadResponse,
     ProjectImageUploadResponse,
+    RunImageUploadRequest,
+    RunImageUploadResponse,
 )
 
 UPLOAD_EXPIRES_SECONDS = 15 * 60
@@ -186,6 +189,65 @@ def generate_project_image_download(object_key: str) -> str:
     """Generate a short-lived read URL while keeping the S3 bucket private."""
 
     validated_key = validate_project_image_key(object_key)
+    try:
+        return get_s3_client().generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": settings.S3_BUCKET_NAME,
+                "Key": validated_key,
+                "ResponseContentDisposition": "inline",
+            },
+            ExpiresIn=DOWNLOAD_EXPIRES_SECONDS,
+        )
+    except (BotoCoreError, ClientError, ValueError) as exc:
+        raise S3PresignError("Could not prepare the S3 download.") from exc
+
+
+def build_run_image_key(data: RunImageUploadRequest) -> str:
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    run_name = _slug(data.run_name, "run")
+    filename = _safe_filename(data.file_name, data.content_type)
+    return f"{root}/runs/{run_name}/{uuid4().hex}-{filename}"
+
+
+def validate_run_image_key(object_key: str) -> str:
+    normalized = object_key.replace("\\", "/").lstrip("/")
+    parts = PurePosixPath(normalized).parts
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    if (
+        not normalized.startswith(f"{root}/runs/")
+        or ".." in parts
+        or len(parts) < 4
+    ):
+        raise ValueError("Invalid run image key.")
+    return normalized
+
+
+def store_run_image(
+    data: RunImageUploadRequest,
+    content: bytes,
+) -> RunImageUploadResponse:
+    if not content or len(content) > MAX_RUN_IMAGE_BYTES:
+        raise ValueError("Image must be between 1 byte and 10 MB.")
+    object_key = build_run_image_key(data)
+    try:
+        get_s3_client().put_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Body=content,
+            ContentType=data.content_type,
+            CacheControl="public, max-age=31536000, immutable",
+        )
+    except (BotoCoreError, ClientError) as exc:
+        raise S3UploadError("Could not store the S3 object.") from exc
+    return RunImageUploadResponse(
+        object_key=object_key,
+        file_url=_object_url(object_key),
+    )
+
+
+def generate_run_image_download(object_key: str) -> str:
+    validated_key = validate_run_image_key(object_key)
     try:
         return get_s3_client().generate_presigned_url(
             "get_object",

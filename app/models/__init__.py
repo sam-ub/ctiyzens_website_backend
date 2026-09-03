@@ -8,7 +8,7 @@ from app.models.project import (
     ProjectStageStatus,
     ProjectStatus,
 )
-from app.models.run import Run, RunBooking
+from app.models.run import Run, RunBooking, RunInvitation
 from app.models.spotteron import SpotteronApi
 from app.models.user import Role, User
 
@@ -26,6 +26,7 @@ __all__ = [
     "Role",
     "Run",
     "RunBooking",
+    "RunInvitation",
     "SpotteronApi",
     "User",
 ]

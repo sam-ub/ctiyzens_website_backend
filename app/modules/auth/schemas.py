@@ -31,6 +31,11 @@ class UserOut(BaseModel):
     last_name: str
     email: str
     role: str
+    hub_id: int | None
+    whatsapp_number: str | None
+    runner: bool
+    run_tracker: bool
+    run_leader: bool
     is_active: bool
     is_verified: bool
 

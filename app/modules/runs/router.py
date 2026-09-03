@@ -4,19 +4,205 @@ Runs module router.
 Public endpoints (no auth):
 - GET /runs
 - GET /runs/{run_id}/readings
-"""
-from fastapi import APIRouter, Query
+- GET /runs/{run_id}/observations
 
-from app.core.deps import DbSession
+Insight brief (authenticated brief authors):
+- GET /runs/{run_id}/brief/facts
+- POST /runs/{run_id}/brief/draft
+- POST /runs/{run_id}/brief/export
+"""
+import datetime
+from typing import Annotated
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
+
+from app.core.deps import CurrentUser, DbSession, OptionalCurrentUser, require_role
+from app.models.user import User
+from app.modules.rbac.permissions import BRIEF_GENERATOR_ROLES
 from app.modules.runs import service
-from app.modules.runs.schemas import RunOut, RunReadingsOut
+from app.modules.runs.schemas import (
+    BookingOut,
+    BriefDraftOut,
+    BriefFactsOut,
+    BriefNarrative,
+    InvitationAcceptRequest,
+    InvitationCreated,
+    InvitationDetails,
+    InvitationsRequest,
+    JoinRunRequest,
+    ParticipantsRequest,
+    RunCreate,
+    RunDecisionOut,
+    RunFilters,
+    RunObservationsOut,
+    RunOut,
+    RunReadingsOut,
+    RunUpdate,
+)
 
 router = APIRouter(prefix="/runs", tags=["runs"])
+BriefAuthor = Annotated[User, Depends(require_role(*BRIEF_GENERATOR_ROLES))]
 
 
 @router.get("", response_model=list[RunOut])
-async def list_runs(db: DbSession):
-    return await service.list_runs(db)
+async def list_runs(
+    db: DbSession,
+    current_user: OptionalCurrentUser,
+    hub_id: int | None = Query(default=None, gt=0),
+    country: str | None = Query(default=None, min_length=1),
+    project_id: int | None = Query(default=None, gt=0),
+    from_date: datetime.date | None = None,
+    to_date: datetime.date | None = None,
+    personal: bool = Query(
+        default=False,
+        description=(
+            "Only runs attended by the authenticated user, plus runs in their "
+            "hub when they are run-management staff."
+        ),
+    ),
+    upcoming: bool = Query(
+        default=True,
+        description=(
+            "Only runs dated today or later, which is what the sign-up feed "
+            "wants. Set false to include completed runs, as the data portal "
+            "archive does."
+        ),
+    ),
+):
+    return await service.list_runs(
+        db,
+        RunFilters(
+            hub_id=hub_id,
+            country=country,
+            project_id=project_id,
+            from_date=from_date,
+            to_date=to_date,
+            personal=personal,
+            upcoming=upcoming,
+        ),
+        current_user,
+    )
+
+
+@router.get("/mine", response_model=list[RunOut])
+async def list_my_runs(db: DbSession, current_user: CurrentUser):
+    return await service.list_my_runs(db, current_user)
+
+
+@router.get("/pending", response_model=list[RunOut])
+async def list_pending_runs(db: DbSession, current_user: CurrentUser):
+    return await service.list_pending_runs(db, current_user)
+
+
+@router.get("/invitations/{token}", response_model=InvitationDetails)
+async def get_invitation(token: str, db: DbSession):
+    return await service.get_invitation_details(db, token)
+
+
+@router.post(
+    "/invitations/{token}/accept",
+    response_model=BookingOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def accept_invitation(
+    token: str,
+    data: InvitationAcceptRequest,
+    db: DbSession,
+):
+    return await service.accept_invitation(db, token, data)
+
+
+@router.post("", response_model=RunOut, status_code=status.HTTP_201_CREATED)
+async def create_run(
+    data: RunCreate,
+    db: DbSession,
+    current_user: CurrentUser,
+    background_tasks: BackgroundTasks,
+):
+    return await service.create_run(db, data, current_user, background_tasks)
+
+
+@router.patch("/{run_id}", response_model=RunOut)
+async def update_run(
+    run_id: int,
+    data: RunUpdate,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    return await service.update_run(db, run_id, data, current_user)
+
+
+@router.post("/{run_id}/approve", response_model=RunDecisionOut)
+async def approve_run(
+    run_id: int,
+    db: DbSession,
+    current_user: CurrentUser,
+    background_tasks: BackgroundTasks,
+):
+    return await service.decide_run(
+        db, run_id, current_user, approve=True, background_tasks=background_tasks
+    )
+
+
+@router.post("/{run_id}/reject", response_model=RunDecisionOut)
+async def reject_run(run_id: int, db: DbSession, current_user: CurrentUser):
+    return await service.decide_run(db, run_id, current_user, approve=False)
+
+
+@router.post(
+    "/{run_id}/join",
+    response_model=BookingOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def join_run(
+    run_id: int,
+    data: JoinRunRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    return await service.join_run(db, run_id, data, current_user)
+
+
+@router.delete("/{run_id}/join", status_code=status.HTTP_204_NO_CONTENT)
+async def leave_run(run_id: int, db: DbSession, current_user: CurrentUser):
+    await service.leave_run(db, run_id, current_user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{run_id}/participants", response_model=list[BookingOut])
+async def list_participants(run_id: int, db: DbSession, current_user: CurrentUser):
+    return await service.list_participants(db, run_id, current_user)
+
+
+@router.post(
+    "/{run_id}/participants",
+    response_model=list[BookingOut],
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_participants(
+    run_id: int,
+    data: ParticipantsRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    return await service.add_participants(db, run_id, data, current_user)
+
+
+@router.post(
+    "/{run_id}/invitations",
+    response_model=list[InvitationCreated],
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_invitations(
+    run_id: int,
+    data: InvitationsRequest,
+    background_tasks: BackgroundTasks,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    return await service.create_invitations(
+        db, run_id, data, current_user, background_tasks
+    )
 
 
 @router.get("/{run_id}/readings", response_model=RunReadingsOut)
@@ -25,5 +211,53 @@ async def get_run_readings(
     db: DbSession,
     limit: int = Query(default=2000, ge=1, le=10000),
     offset: int = Query(default=0, ge=0),
+    per_session: int | None = Query(
+        default=None,
+        ge=1,
+        le=5000,
+        description=(
+            "Return an evenly spaced sample of at most this many readings from "
+            "each session, so every sensor is represented. Overrides limit/offset."
+        ),
+    ),
 ):
-    return await service.get_run_readings(db, run_id, limit=limit, offset=offset)
+    return await service.get_run_readings(
+        db, run_id, limit=limit, offset=offset, per_session=per_session
+    )
+
+
+@router.get("/{run_id}/observations", response_model=RunObservationsOut)
+async def get_run_observations(
+    run_id: int,
+    db: DbSession,
+    limit: int = Query(default=500, ge=1, le=10000),
+    offset: int = Query(default=0, ge=0),
+):
+    return await service.get_run_observations(db, run_id, limit=limit, offset=offset)
+
+
+@router.get("/{run_id}/brief/facts", response_model=BriefFactsOut)
+async def get_brief_facts(run_id: int, db: DbSession, _: BriefAuthor):
+    return await service.get_brief_facts(db, run_id)
+
+
+@router.post("/{run_id}/brief/draft", response_model=BriefDraftOut)
+async def draft_brief(run_id: int, db: DbSession, _: BriefAuthor):
+    return await service.draft_brief(db, run_id)
+
+
+@router.post("/{run_id}/brief/export")
+async def export_brief(
+    run_id: int,
+    data: BriefNarrative,
+    db: DbSession,
+    _: BriefAuthor,
+):
+    payload, filename = await service.export_brief(db, run_id, data)
+    return Response(
+        content=payload,
+        media_type=(
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        ),
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
