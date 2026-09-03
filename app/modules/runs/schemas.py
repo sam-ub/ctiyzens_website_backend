@@ -2,8 +2,99 @@
 Pydantic schemas for the runs module.
 """
 import datetime
+import json
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    HttpUrl,
+    field_validator,
+    model_validator,
+)
+
+
+def validate_route(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise ValueError("Route must be valid GeoJSON.") from exc
+    if not isinstance(value, dict):
+        raise TypeError("Route must be a GeoJSON LineString or Feature.")
+
+    geometry = value.get("geometry") if value.get("type") == "Feature" else value
+    if not isinstance(geometry, dict) or geometry.get("type") != "LineString":
+        raise ValueError("Route geometry must be a GeoJSON LineString.")
+    coordinates = geometry.get("coordinates")
+    if not isinstance(coordinates, list) or len(coordinates) < 2:
+        raise ValueError("Route must contain at least two coordinates.")
+    for coordinate in coordinates:
+        if (
+            not isinstance(coordinate, (list, tuple))
+            or len(coordinate) < 2
+            or not all(isinstance(item, (int, float)) for item in coordinate[:2])
+            or not -180 <= coordinate[0] <= 180
+            or not -90 <= coordinate[1] <= 90
+        ):
+            raise ValueError("Route coordinates must be valid [longitude, latitude] pairs.")
+    return value
+
+
+class RunWriteBase(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    run_name: str = Field(min_length=1, max_length=255)
+    description: str = Field(min_length=1)
+    image_url: HttpUrl | None = None
+    date: datetime.date
+    start_time: datetime.time
+    starting_address: str = Field(min_length=1)
+    meeting_address: str | None = None
+    country: str = Field(min_length=1, max_length=255)
+    hub_ref_id: int = Field(gt=0)
+    project_id: int | None = Field(default=None, gt=0)
+    whatsapp_link: HttpUrl | None = None
+    route: dict[str, Any]
+
+    @field_validator("route", mode="before")
+    @classmethod
+    def route_is_linestring(cls, value: Any) -> dict[str, Any]:
+        return validate_route(value)
+
+
+class RunCreate(RunWriteBase):
+    pass
+
+
+class RunUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    run_name: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = Field(default=None, min_length=1)
+    image_url: HttpUrl | None = None
+    date: datetime.date | None = None
+    start_time: datetime.time | None = None
+    starting_address: str | None = Field(default=None, min_length=1)
+    meeting_address: str | None = None
+    country: str | None = Field(default=None, min_length=1, max_length=255)
+    hub_ref_id: int | None = Field(default=None, gt=0)
+    project_id: int | None = Field(default=None, gt=0)
+    whatsapp_link: HttpUrl | None = None
+    route: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def contains_changes(self):
+        if not self.model_fields_set:
+            raise ValueError("At least one field must be provided.")
+        return self
+
+    @field_validator("route", mode="before")
+    @classmethod
+    def route_is_linestring(cls, value: Any) -> dict[str, Any] | None:
+        return None if value is None else validate_route(value)
 
 
 class RunOut(BaseModel):
@@ -13,16 +104,124 @@ class RunOut(BaseModel):
     run_name: str | None
     run_description: str | None
     run_distance: float | None
+    route: dict[str, Any] | None = None
     date: datetime.date | None
     starting_time: datetime.time | None
     city: str | None
     country: str | None
     starting_address: str | None
+    starting_location: str | None
     end_address: str | None
-    route: str | None
+    run_image: str | None
+    project_id: int | None
+    whatsapp_group_chat_link: str | None
     hub_ref_id: int | None
+    hub_name: str | None = None
     organiser_id: int | None
+    organiser_email_address: str | None
     cct_status: str | None
+    participant_count: int = 0
+    is_joined: bool = False
+
+    @field_validator("route", mode="before")
+    @classmethod
+    def deserialize_route(cls, value: Any) -> dict[str, Any] | None:
+        if value is None or isinstance(value, dict):
+            return value
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+            except json.JSONDecodeError:
+                return None
+            return parsed if isinstance(parsed, dict) else None
+        return None
+
+
+class RunFilters(BaseModel):
+    hub_id: int | None = None
+    country: str | None = None
+    project_id: int | None = None
+    from_date: datetime.date | None = None
+    to_date: datetime.date | None = None
+    #: Restrict the archive to runs the authenticated user attended, plus
+    #: runs in their hub when they are run-management staff.
+    personal: bool = False
+    #: Restrict to runs that have not happened yet — the sign-up feed's view.
+    #: Archive consumers (the data portal) set this False to reach past runs.
+    upcoming: bool = True
+
+
+class JoinRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    shirt_size: str = Field(min_length=1, max_length=10)
+    whatsapp_number: str = Field(min_length=5, max_length=255)
+
+
+class BookingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    run_id: int | None
+    runner_id: int | None
+    runner_first_name: str | None
+    runner_last_name: str | None
+    runner_shirt_size: str | None
+    email_address: str | None
+    whatsapp_number: str | None
+
+
+class ParticipantEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    user_id: int = Field(gt=0)
+    shirt_size: str | None = Field(default=None, max_length=10)
+    whatsapp_number: str | None = Field(default=None, min_length=5, max_length=255)
+
+
+class ParticipantsRequest(BaseModel):
+    participants: list[ParticipantEntry] = Field(min_length=1, max_length=500)
+
+    @field_validator("participants")
+    @classmethod
+    def unique_users(cls, values: list[ParticipantEntry]) -> list[ParticipantEntry]:
+        if len({value.user_id for value in values}) != len(values):
+            raise ValueError("Each user_id may only appear once.")
+        return values
+
+
+class InvitationsRequest(BaseModel):
+    emails: list[EmailStr] = Field(min_length=1, max_length=500)
+
+    @field_validator("emails")
+    @classmethod
+    def unique_emails(cls, values: list[EmailStr]) -> list[EmailStr]:
+        if len({str(value).casefold() for value in values}) != len(values):
+            raise ValueError("Each email may only appear once.")
+        return values
+
+
+class InvitationCreated(BaseModel):
+    email: EmailStr
+    expires_at: datetime.datetime
+
+
+class InvitationDetails(BaseModel):
+    email: EmailStr
+    expires_at: datetime.datetime
+    run: RunOut
+
+
+class InvitationAcceptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    shirt_size: str = Field(min_length=1, max_length=10)
+    whatsapp_number: str = Field(min_length=5, max_length=255)
+
+
+class RunDecisionOut(BaseModel):
+    id: int
+    status: Literal["published", "rejected"]
 
 
 class DeviceOut(BaseModel):
@@ -66,6 +265,120 @@ class SessionReadingsOut(BaseModel):
 class RunReadingsOut(BaseModel):
     run_id: int
     sessions: list[SessionReadingsOut]
+    #: Every measurement the run's sessions hold, not the number returned.
     readings_total: int
+    readings_returned: int
     limit: int
     offset: int = Field(ge=0)
+    #: Set when the caller asked for a per-sensor sample; limit/offset were
+    #: then ignored.
+    per_session: int | None = None
+
+
+class ObservationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    root_id: int
+    spotted_at: datetime.datetime | None
+    latitude: float | None
+    longitude: float | None
+    city: str | None
+    description: str | None
+    image: str | None
+    images_path: list[str] | None
+    positive_features_spot: str | None
+    negative_features_spot: str | None
+    observation_type_on_the_move: str | None
+
+
+class RunObservationsOut(BaseModel):
+    run_id: int
+    observations: list[ObservationOut]
+    observations_total: int
+    limit: int
+    offset: int = Field(ge=0)
+
+
+class TagCount(BaseModel):
+    label: str
+    count: int
+
+
+class PeakReading(BaseModel):
+    pm2_5: float
+    time: datetime.datetime | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    air_quality: str | None = None
+
+
+class AirQualityFacts(BaseModel):
+    sensor_count: int = 0
+    sensor_names: list[str] = Field(default_factory=list)
+    readings_count: int = 0
+    duration_minutes: int | None = None
+    mean_pm2_5: float | None = None
+    max_pm2_5: float | None = None
+    min_pm2_5: float | None = None
+    aqi_band: str | None = None
+    peak: PeakReading | None = None
+    has_data: bool = False
+
+
+class ObservationFacts(BaseModel):
+    total: int = 0
+    positive_tags: list[TagCount] = Field(default_factory=list)
+    negative_tags: list[TagCount] = Field(default_factory=list)
+    types: list[TagCount] = Field(default_factory=list)
+    snippets: list[str] = Field(default_factory=list)
+    photo_urls: list[str] = Field(default_factory=list)
+    has_data: bool = False
+
+
+class BriefFactsOut(BaseModel):
+    run_id: int
+    run_name: str | None = None
+    run_description: str | None = None
+    date: datetime.date | None = None
+    starting_time: datetime.time | None = None
+    city: str | None = None
+    country: str | None = None
+    starting_address: str | None = None
+    hub_name: str | None = None
+    project_name: str | None = None
+    organiser_name: str | None = None
+    distance_km: float | None = None
+    participant_count: int = 0
+    air_quality: AirQualityFacts
+    observations: ObservationFacts
+
+
+class BriefNarrative(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    headline: str = Field(min_length=1, max_length=280)
+    what_we_did: str = Field(min_length=1, max_length=4000)
+    findings: list[str] = Field(min_length=1, max_length=6)
+    lived_experience: str = Field(min_length=1, max_length=4000)
+    recommendations: list[str] = Field(min_length=1, max_length=6)
+    ask: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("findings", "recommendations", mode="before")
+    @classmethod
+    def coerce_list(cls, values: object) -> object:
+        if isinstance(values, str):
+            return [item.strip() for item in values.splitlines() if item.strip()]
+        return values
+
+    @field_validator("findings", "recommendations")
+    @classmethod
+    def non_empty_items(cls, values: list[str]) -> list[str]:
+        cleaned = [item.strip() for item in values if item.strip()]
+        if not cleaned:
+            raise ValueError("At least one item is required.")
+        return cleaned
+
+
+class BriefDraftOut(BaseModel):
+    facts: BriefFactsOut
+    narrative: BriefNarrative

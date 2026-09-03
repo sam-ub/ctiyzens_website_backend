@@ -13,6 +13,7 @@ from app.db.session import get_db
 from app.models.user import Role, User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
+oauth2_optional_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=False)
 
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
@@ -36,6 +37,30 @@ async def get_current_user(db: DbSession, token: Annotated[str, Depends(oauth2_s
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+async def get_optional_current_user(
+    db: DbSession,
+    token: Annotated[str | None, Depends(oauth2_optional_scheme)],
+) -> User | None:
+    """Return the signed-in user when a valid bearer token is present.
+
+    Public endpoints use this to add personalized fields without requiring
+    authentication or failing anonymous requests.
+    """
+    if token is None:
+        return None
+    payload = decode_token(token)
+    if payload is None or payload.get("type") != "access":
+        return None
+    user_id = payload.get("sub")
+    if user_id is None:
+        return None
+    user = await db.get(User, int(user_id))
+    return user if user is not None and user.is_active else None
+
+
+OptionalCurrentUser = Annotated[User | None, Depends(get_optional_current_user)]
 
 
 def require_role(*allowed_roles: Role):

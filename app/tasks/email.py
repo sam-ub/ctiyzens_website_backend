@@ -45,3 +45,19 @@ def send_password_reset_email(to: str, token: str) -> None:
         subject="Reset your UrbanBetter password",
         body=f"Click the link below to reset your password. This link expires in 30 minutes.\n\n{reset_link}",
     )
+
+
+def send_run_invitation_email(to: str, token: str, run_name: str) -> None:
+    invitation_link = (
+        "https://cityzens.urbanbetter.science/runs/invitations/"
+        f"{token}"
+    )
+    _send(
+        to=to,
+        subject=f"You're invited to {run_name}",
+        body=(
+            f"You have been invited to join {run_name}.\n\n"
+            f"Accept your invitation: {invitation_link}\n\n"
+            "This one-time link expires in 14 days."
+        ),
+    )

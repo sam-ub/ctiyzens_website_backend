@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     LLM_API_KEY: str = ""
     PINECONE_API_KEY: str = ""
     PINECONE_INDEX: str = ""
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-3.6-flash"
 
     # --- Email ---
     SMTP_HOST: str = ""
@@ -80,6 +82,11 @@ class Settings(BaseSettings):
     SMTP_USER: str = ""
     SMTP_PASSWORD: str = ""
     EMAIL_FROM: str = "noreply@urbanbetter.science"
+
+    # --- Spotteron (mobile app activity import) ---
+    # Client secret used to mint a short-lived OAuth Bearer token.
+    SPOTTERON_TOKEN: str = ""
+    SPOTTERON_CLIENT_ID: str = "topic_67_api"
 
     # --- CORS ---
     # Comma-separated list of allowed origins, e.g.

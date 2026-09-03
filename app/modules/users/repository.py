@@ -2,7 +2,7 @@
 Data-access for user dashboard stats. Service.py stays about which
 blocks to include per role; SQL lives here.
 """
-from datetime import date
+import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -54,7 +54,7 @@ async def count_upcoming_runs(db: AsyncSession, hub_id: int | None = None) -> in
     query = select(func.count(Run.id)).where(
         Run.cct_status.in_(PUBLISHED_STATUSES),
         Run.date.is_not(None),
-        Run.date >= date.today(),
+        Run.date >= datetime.datetime.now(datetime.UTC).date(),
     )
     if hub_id is not None:
         query = query.where(Run.hub_ref_id == hub_id)
@@ -84,3 +84,49 @@ async def count_coordinators(db: AsyncSession) -> int:
         select(func.count(User.id)).where(User.role == Role.HUB_COORDINATOR)
     )
     return int(result.scalar_one())
+
+
+async def people_summary(
+    db: AsyncSession,
+    *,
+    hub_id: int | None,
+) -> tuple[int, int, int, int]:
+    statement = select(
+        func.count(User.id),
+        func.count(User.id).filter(User.role == Role.RUNNER),
+        func.count(User.id).filter(User.role == Role.RUN_TRACKER),
+        func.count(User.id).filter(User.role == Role.RUN_LEADER),
+    ).where(User.is_active.is_(True))
+    if hub_id is not None:
+        statement = statement.where(User.hub_id == hub_id)
+    row = (await db.execute(statement)).one()
+    return tuple(int(value) for value in row)
+
+
+async def list_users(
+    db: AsyncSession,
+    *,
+    query: str | None,
+    hub_id: int | None,
+    role: Role | None,
+    limit: int,
+    offset: int,
+) -> list[User]:
+    statement = select(User).where(User.is_active.is_(True))
+    if hub_id is not None:
+        statement = statement.where(User.hub_id == hub_id)
+    if role is not None:
+        statement = statement.where(User.role == role)
+    if query:
+        pattern = f"%{query.strip()}%"
+        statement = statement.where(
+            func.concat_ws(" ", User.first_name, User.last_name, User.email).ilike(
+                pattern
+            )
+        )
+    result = await db.execute(
+        statement.order_by(User.first_name, User.last_name, User.id)
+        .offset(offset)
+        .limit(limit)
+    )
+    return list(result.scalars().all())
