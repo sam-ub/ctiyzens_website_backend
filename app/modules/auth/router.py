@@ -10,7 +10,7 @@ service.py / oauth.py — no DB access or business logic lives here.
 - GET  /auth/google/login       (redirect to Google consent screen)
 - GET  /auth/google/callback    (exchange code, create/link user, issue tokens)
 """
-from fastapi import APIRouter, BackgroundTasks, status
+from fastapi import APIRouter, BackgroundTasks, Query, status
 
 from app.core.deps import DbSession
 from app.modules.auth import oauth, service
@@ -29,8 +29,12 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-async def register(data: RegisterRequest, db: DbSession):
-    return await service.register(db, data)
+async def register(
+    data: RegisterRequest,
+    db: DbSession,
+    background_tasks: BackgroundTasks,
+):
+    return await service.register(db, data, background_tasks)
 
 
 @router.post("/login", response_model=LoginResponse)
@@ -56,10 +60,12 @@ async def reset_password(data: ResetPasswordRequest, db: DbSession):
 
 
 @router.get("/google/login")
-async def google_login():
-    return await oauth.google_login_redirect()
+async def google_login(
+    next_path: str = Query(default="/dashboard", alias="next"),
+):
+    return await oauth.google_login_redirect(next_path)
 
 
 @router.get("/google/callback")
-async def google_callback(code: str):
-    return await oauth.google_callback(code)
+async def google_callback(code: str, state: str, db: DbSession):
+    return await oauth.google_callback(db, code, state)

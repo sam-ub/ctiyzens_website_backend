@@ -26,6 +26,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    PrimaryKeyConstraint,
     String,
     Text,
     Time,
@@ -37,7 +38,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
 if TYPE_CHECKING:
-    from app.models.aircast import AircastSession
+    from app.models.aircast import AircastDevice, AircastSession
     from app.models.hub import Hub
     from app.models.project import Project
     from app.models.spotteron import SpotteronApi
@@ -50,6 +51,13 @@ class Run(Base):
     id: Mapped[int] = mapped_column("_id", Integer, primary_key=True, autoincrement=True)
 
     run_name: Mapped[Optional[str]] = mapped_column(Text)
+    public_slug: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+        unique=True,
+        index=True,
+        server_default=text("'run-' || substr(md5(random()::text), 1, 12)"),
+    )
     run_description: Mapped[Optional[str]] = mapped_column(Text)
     run_distance: Mapped[Optional[float]] = mapped_column(Double(53))
     run_image: Mapped[Optional[str]] = mapped_column(Text)
@@ -115,6 +123,10 @@ class Run(Base):
         back_populates="run",
         cascade="all, delete-orphan",
     )
+    sensor_assignments: Mapped[list[RunSensorAssignment]] = relationship(
+        back_populates="run",
+        cascade="all, delete-orphan",
+    )
     aircast_sessions: Mapped[list[AircastSession]] = relationship(
         back_populates="run",
         foreign_keys="AircastSession.run_id",
@@ -123,6 +135,34 @@ class Run(Base):
         back_populates="run",
         foreign_keys="SpotteronApi.run_id",
     )
+
+
+class RunSensorAssignment(Base):
+    """An Airbeam reserved for a run during planning."""
+
+    __tablename__ = "run_sensor_assignments"
+    __table_args__ = (
+        PrimaryKeyConstraint("run_id", "sensor_package_name"),
+    )
+
+    run_id: Mapped[int] = mapped_column(
+        ForeignKey("runs._id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    sensor_package_name: Mapped[str] = mapped_column(
+        ForeignKey("aircast_devices.sensor_package_name"),
+        nullable=False,
+        index=True,
+    )
+    assigned_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+
+    run: Mapped[Run] = relationship(back_populates="sensor_assignments")
+    device: Mapped[AircastDevice] = relationship(back_populates="run_assignments")
 
 
 class RunBooking(Base):
@@ -147,7 +187,7 @@ class RunBooking(Base):
         ),
     )
 
-    id: Mapped[int] = mapped_column("_id", Integer, primary_key=True)
+    id: Mapped[int] = mapped_column("_id", Integer, primary_key=True, autoincrement=True)
 
     run_name: Mapped[Optional[str]] = mapped_column(String(255))
     run_post_id: Mapped[Optional[int]] = mapped_column(Integer)

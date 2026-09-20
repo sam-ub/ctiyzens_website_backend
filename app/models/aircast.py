@@ -7,12 +7,25 @@ Columns reflected from the live RDS schema. Canonical FKs sit alongside
 the original city strings: devices.hub_id -> hubs, sessions.run_id -> runs.
 sessions.user_id is still the AirCast integer, not user_profiles.id.
 """
+
 from __future__ import annotations
 
 import datetime
+from enum import StrEnum
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, PrimaryKeyConstraint, String, text
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    PrimaryKeyConstraint,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import REAL
 
@@ -20,7 +33,20 @@ from app.db.base import Base
 
 if TYPE_CHECKING:
     from app.models.hub import Hub
-    from app.models.run import Run
+    from app.models.run import Run, RunSensorAssignment
+    from app.models.user import User
+
+
+class DeviceCondition(StrEnum):
+    WORKING = "working"
+    FAULTY = "faulty"
+    RETIRED = "retired"
+
+
+class DeviceReportStatus(StrEnum):
+    OPEN = "open"
+    IN_PROGRESS = "in_progress"
+    RESOLVED = "resolved"
 
 
 class AircastDevice(Base):
@@ -37,6 +63,17 @@ class AircastDevice(Base):
         nullable=True,
         index=True,
     )
+    device_condition: Mapped[DeviceCondition] = mapped_column(
+        Enum(
+            DeviceCondition,
+            values_callable=lambda cls: [member.value for member in cls],
+            native_enum=False,
+            length=20,
+            name="aircast_device_condition",
+        ),
+        nullable=False,
+        server_default=DeviceCondition.WORKING.value,
+    )
     created_at: Mapped[Optional[datetime.datetime]] = mapped_column(
         DateTime, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -52,13 +89,70 @@ class AircastDevice(Base):
         back_populates="aircast_devices",
         foreign_keys=[hub_id],
     )
+    reports: Mapped[list[AircastDeviceReport]] = relationship(
+        back_populates="device",
+        cascade="all, delete-orphan",
+    )
+    run_assignments: Mapped[list[RunSensorAssignment]] = relationship(
+        back_populates="device",
+    )
+
+
+class AircastDeviceReport(Base):
+    __tablename__ = "aircast_device_reports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_sensor_package_name: Mapped[str] = mapped_column(
+        ForeignKey(
+            "aircast_devices.sensor_package_name",
+            ondelete="CASCADE",
+            name="aircast_device_reports_device_fkey",
+        ),
+        nullable=False,
+        index=True,
+    )
+    reporter_id: Mapped[int] = mapped_column(
+        ForeignKey("user_profiles.id", name="aircast_device_reports_reporter_fkey"),
+        nullable=False,
+        index=True,
+    )
+    issue_details: Mapped[str] = mapped_column(Text, nullable=False)
+    picture_url: Mapped[Optional[str]] = mapped_column(String(2048))
+    status: Mapped[DeviceReportStatus] = mapped_column(
+        Enum(
+            DeviceReportStatus,
+            values_callable=lambda cls: [member.value for member in cls],
+            native_enum=False,
+            length=20,
+            name="aircast_device_report_status",
+        ),
+        nullable=False,
+        server_default=DeviceReportStatus.OPEN.value,
+        index=True,
+    )
+    resolution_notes: Mapped[Optional[str]] = mapped_column(Text)
+    reported_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("CURRENT_TIMESTAMP"),
+        onupdate=func.now(),
+    )
+    resolved_at: Mapped[Optional[datetime.datetime]] = mapped_column(
+        DateTime(timezone=True)
+    )
+
+    device: Mapped[AircastDevice] = relationship(back_populates="reports")
+    reporter: Mapped[User] = relationship(foreign_keys=[reporter_id])
 
 
 class AircastSession(Base):
     __tablename__ = "aircast_sessions"
-    __table_args__ = (
-        PrimaryKeyConstraint("id", name="aircast_sessions_pkey"),
-    )
+    __table_args__ = (PrimaryKeyConstraint("id", name="aircast_sessions_pkey"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     title: Mapped[Optional[str]] = mapped_column(String(255))
@@ -83,7 +177,10 @@ class AircastSession(Base):
     sensor_name: Mapped[Optional[str]] = mapped_column(String(255))
     sensor_package_name: Mapped[Optional[str]] = mapped_column(
         String(255),
-        ForeignKey("aircast_devices.sensor_package_name", name="aircast_sessions_sensor_package_name_fkey"),
+        ForeignKey(
+            "aircast_devices.sensor_package_name",
+            name="aircast_sessions_sensor_package_name_fkey",
+        ),
     )
     session_id: Mapped[Optional[int]] = mapped_column(Integer)
     run_id: Mapped[Optional[int]] = mapped_column(
@@ -115,11 +212,15 @@ class AircastSession(Base):
 class AircastSessionMeasurement(Base):
     __tablename__ = "aircast_session_measurements"
     __table_args__ = (
-        PrimaryKeyConstraint("session_id", "time", name="aircast_session_measurements_pkey"),
+        PrimaryKeyConstraint(
+            "session_id", "time", name="aircast_session_measurements_pkey"
+        ),
     )
 
     session_id: Mapped[int] = mapped_column(
-        ForeignKey("aircast_sessions.id", name="aircast_session_measurements_session_id_fkey"),
+        ForeignKey(
+            "aircast_sessions.id", name="aircast_session_measurements_session_id_fkey"
+        ),
         primary_key=True,
     )
     time: Mapped[datetime.datetime] = mapped_column(DateTime, primary_key=True)

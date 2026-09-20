@@ -1,5 +1,13 @@
-from app.models.aircast import AircastDevice, AircastSession, AircastSessionMeasurement
+from app.models.aircast import (
+    AircastDevice,
+    AircastDeviceReport,
+    AircastSession,
+    AircastSessionMeasurement,
+    DeviceCondition,
+    DeviceReportStatus,
+)
 from app.models.hub import Hub
+from app.models.notification import Notification
 from app.models.project import (
     Project,
     ProjectPartner,
@@ -8,15 +16,19 @@ from app.models.project import (
     ProjectStageStatus,
     ProjectStatus,
 )
-from app.models.run import Run, RunBooking, RunInvitation
+from app.models.run import Run, RunBooking, RunInvitation, RunSensorAssignment
 from app.models.spotteron import SpotteronApi
 from app.models.user import Role, User
 
 __all__ = [
     "AircastDevice",
+    "AircastDeviceReport",
     "AircastSession",
     "AircastSessionMeasurement",
+    "DeviceCondition",
+    "DeviceReportStatus",
     "Hub",
+    "Notification",
     "Project",
     "ProjectPartner",
     "ProjectStage",
@@ -27,6 +39,7 @@ __all__ = [
     "Run",
     "RunBooking",
     "RunInvitation",
+    "RunSensorAssignment",
     "SpotteronApi",
     "User",
 ]

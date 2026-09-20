@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+
+{% block content %}
+  {% for paragraph in paragraphs %}
+    <p style="margin: 0 0 16px;">
+      {% for line in paragraph.split('\n') %}
+        {{ line }}{% if not loop.last %}<br>{% endif %}
+      {% endfor %}
+    </p>
+  {% endfor %}
+{% endblock %}

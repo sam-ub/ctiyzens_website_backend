@@ -16,8 +16,11 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from app.core.config import settings
 from app.modules.media.schemas import (
+    MAX_DEVICE_REPORT_IMAGE_BYTES,
     MAX_PROJECT_IMAGE_BYTES,
     MAX_RUN_IMAGE_BYTES,
+    DeviceReportImageUploadRequest,
+    DeviceReportImageUploadResponse,
     PresignUploadRequest,
     PresignUploadResponse,
     ProjectImageUploadResponse,
@@ -218,11 +221,7 @@ def validate_run_image_key(object_key: str) -> str:
     normalized = object_key.replace("\\", "/").lstrip("/")
     parts = PurePosixPath(normalized).parts
     root = _slug(settings.FOLDER.strip("/"), "staging")
-    if (
-        not normalized.startswith(f"{root}/runs/")
-        or ".." in parts
-        or len(parts) < 4
-    ):
+    if not normalized.startswith(f"{root}/runs/") or ".." in parts or len(parts) < 4:
         raise ValueError("Invalid run image key.")
     return normalized
 
@@ -268,6 +267,61 @@ def fetch_run_image(object_key: str) -> bytes:
 
 def generate_run_image_download(object_key: str) -> str:
     validated_key = validate_run_image_key(object_key)
+    try:
+        return get_s3_client().generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": settings.S3_BUCKET_NAME,
+                "Key": validated_key,
+                "ResponseContentDisposition": "inline",
+            },
+            ExpiresIn=DOWNLOAD_EXPIRES_SECONDS,
+        )
+    except (BotoCoreError, ClientError, ValueError) as exc:
+        raise S3PresignError("Could not prepare the S3 download.") from exc
+
+
+def build_device_report_image_key(data: DeviceReportImageUploadRequest) -> str:
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    device = _slug(data.sensor_package_name, "device")
+    filename = _safe_filename(data.file_name, data.content_type)
+    return f"{root}/devices/{device}/reports/{uuid4().hex}-{filename}"
+
+
+def validate_device_report_image_key(object_key: str) -> str:
+    normalized = object_key.replace("\\", "/").lstrip("/")
+    parts = PurePosixPath(normalized).parts
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    if not normalized.startswith(f"{root}/devices/") or ".." in parts or len(parts) < 5:
+        raise ValueError("Invalid device report image key.")
+    return normalized
+
+
+def store_device_report_image(
+    data: DeviceReportImageUploadRequest,
+    content: bytes,
+) -> DeviceReportImageUploadResponse:
+    if not content or len(content) > MAX_DEVICE_REPORT_IMAGE_BYTES:
+        raise ValueError("Image must be between 1 byte and 10 MB.")
+    object_key = build_device_report_image_key(data)
+    try:
+        get_s3_client().put_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Body=content,
+            ContentType=data.content_type,
+            CacheControl="public, max-age=31536000, immutable",
+        )
+    except (BotoCoreError, ClientError) as exc:
+        raise S3UploadError("Could not store the S3 object.") from exc
+    return DeviceReportImageUploadResponse(
+        object_key=object_key,
+        file_url=_object_url(object_key),
+    )
+
+
+def generate_device_report_image_download(object_key: str) -> str:
+    validated_key = validate_device_report_image_key(object_key)
     try:
         return get_s3_client().generate_presigned_url(
             "get_object",

@@ -1,0 +1,78 @@
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.core.exceptions import NotFoundError
+from app.models.user import Role
+from app.modules.auth import oauth, service
+from app.modules.auth.schemas import RegisterRequest
+
+
+@pytest.mark.asyncio
+async def test_register_assigns_selected_published_hub(monkeypatch) -> None:
+    db = AsyncMock()
+    data = RegisterRequest(
+        first_name="Ada",
+        last_name="Lovelace",
+        email="ada@example.com",
+        password="secure-password",
+        hub_id=7,
+    )
+    user = object()
+
+    monkeypatch.setattr(service.repository, "get_by_email", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        service.repository,
+        "get_published_hub",
+        AsyncMock(return_value=object()),
+    )
+    create_user = AsyncMock(return_value=user)
+    monkeypatch.setattr(service.repository, "create_user", create_user)
+    monkeypatch.setattr(service, "hash_password", lambda _password: "hashed")
+
+    assert await service.register(db, data) is user
+    create_user.assert_awaited_once_with(
+        db,
+        first_name="Ada",
+        last_name="Lovelace",
+        email="ada@example.com",
+        password_hash="hashed",
+        role=Role.RUNNER,
+        hub_id=7,
+    )
+    db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_register_rejects_unpublished_or_missing_hub(monkeypatch) -> None:
+    db = AsyncMock()
+    data = RegisterRequest(
+        first_name="Ada",
+        last_name="Lovelace",
+        email="ada@example.com",
+        password="secure-password",
+        hub_id=999,
+    )
+
+    monkeypatch.setattr(service.repository, "get_by_email", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        service.repository,
+        "get_published_hub",
+        AsyncMock(return_value=None),
+    )
+    create_user = AsyncMock()
+    monkeypatch.setattr(service.repository, "create_user", create_user)
+
+    with pytest.raises(NotFoundError, match="selected hub is unavailable"):
+        await service.register(db, data)
+
+    create_user.assert_not_awaited()
+    db.commit.assert_not_awaited()
+
+
+def test_google_oauth_state_preserves_only_local_return_paths() -> None:
+    state = oauth._state_token("/run/clean-air-run")
+
+    assert oauth._state_next(state) == "/run/clean-air-run"
+    assert oauth._safe_next("//attacker.example") == "/dashboard"
+    assert oauth._safe_next(r"\attacker.example") == "/dashboard"

@@ -1,5 +1,7 @@
 """Database access for projects."""
 
+import secrets
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -16,6 +18,7 @@ from app.models.project import (
 from app.models.run import Run
 from app.models.user import User
 from app.modules.projects.schemas import ActivationStatus, ProjectCreate
+from app.modules.runs.slugs import slug_base
 
 PROJECT_LOAD_OPTIONS = (
     selectinload(Project.hubs),
@@ -85,6 +88,7 @@ async def create_project(
         project.activations.append(
             Run(
                 run_name=activation.name,
+                public_slug=f"{slug_base(activation.name)}-{secrets.token_hex(4)}",
                 run_description=activation.description,
                 date=activation.date,
                 starting_location=activation.location,

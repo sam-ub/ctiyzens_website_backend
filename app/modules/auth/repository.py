@@ -3,12 +3,15 @@ Data-access layer for auth — every direct User query lives here so
 service.py stays about business logic, not SQL/ORM details, and router.py
 never touches the DB at all.
 """
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.hub import Hub
 from app.models.user import User
+
+PUBLISHED_HUB_STATUSES = ("publish", "published", "approved")
 
 
 async def get_by_email(db: AsyncSession, email: str) -> User | None:
@@ -22,6 +25,22 @@ async def get_by_id(db: AsyncSession, user_id: int) -> User | None:
 
 async def get_by_google_sub(db: AsyncSession, google_sub: str) -> User | None:
     result = await db.execute(select(User).where(User.google_sub == google_sub))
+    return result.scalar_one_or_none()
+
+
+async def link_google_account(db: AsyncSession, user: User, google_sub: str) -> None:
+    user.google_sub = google_sub
+    user.is_verified = True
+    await db.flush()
+
+
+async def get_published_hub(db: AsyncSession, hub_id: int) -> Hub | None:
+    result = await db.execute(
+        select(Hub).where(
+            Hub.id == hub_id,
+            Hub.cct_status.in_(PUBLISHED_HUB_STATUSES),
+        )
+    )
     return result.scalar_one_or_none()
 
 
@@ -39,5 +58,5 @@ async def update_password_hash(db: AsyncSession, user: User, password_hash: str)
 
 
 async def update_last_login(db: AsyncSession, user: User) -> None:
-    user.last_login_at = datetime.now(timezone.utc)
+    user.last_login_at = datetime.now(UTC)
     await db.flush()

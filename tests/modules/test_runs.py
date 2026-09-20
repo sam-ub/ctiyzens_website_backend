@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from app.modules.runs.schemas import BookingOut, RunCreate, RunOut
 from app.modules.runs.service import route_distance_km
+from app.modules.runs.slugs import slug_base
 
 
 def run_payload(**changes):
@@ -18,6 +19,8 @@ def run_payload(**changes):
         "meeting_address": "Community centre",
         "country": "South Africa",
         "hub_ref_id": 3,
+        "whatsapp_link": "https://chat.whatsapp.com/example",
+        "sensor_package_names": ["Airbeam3:001"],
         "route": {
             "type": "LineString",
             "coordinates": [[18.4241, -33.9249], [18.4341, -33.9149]],
@@ -48,6 +51,23 @@ def test_run_create_accepts_feature_route() -> None:
     assert RunCreate.model_validate(run_payload(route=route)).route == route
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"sensor_package_names": []},
+        {"sensor_package_names": ["Airbeam3:001", "Airbeam3:001"]},
+        {"whatsapp_link": None},
+    ],
+)
+def test_run_create_requires_sensors_and_whatsapp(changes) -> None:
+    with pytest.raises(ValidationError):
+        RunCreate.model_validate(run_payload(**changes))
+
+
+def test_run_slug_is_readable_and_ascii() -> None:
+    assert slug_base("Lagos Clean Air Run!") == "lagos-clean-air-run"
+
+
 def test_run_out_deserializes_route_and_exposes_approval_details() -> None:
     route = {
         "type": "LineString",
@@ -57,6 +77,7 @@ def test_run_out_deserializes_route_and_exposes_approval_details() -> None:
     run = RunOut.model_validate(
         {
             "id": 12,
+            "public_slug": "clean-air-run",
             "run_name": "Clean air run",
             "run_description": "A community monitoring run.",
             "run_distance": 1.45,
@@ -115,3 +136,18 @@ def test_booking_out_exposes_participant_contact_fields() -> None:
     assert booking.email_address == "ada@example.com"
     assert booking.runner_shirt_size == "M"
     assert booking.whatsapp_number == "+2348000000000"
+
+
+def test_only_admin_and_hub_supervisor_can_delete_runs() -> None:
+    from app.models.user import Role
+    from app.modules.runs.service import _can_delete_run
+
+    class Actor:
+        def __init__(self, role: Role) -> None:
+            self.role = role
+
+    assert _can_delete_run(Actor(Role.ADMIN))
+    assert _can_delete_run(Actor(Role.HUB_SUPERVISOR))
+    assert not _can_delete_run(Actor(Role.HUB_COORDINATOR))
+    assert not _can_delete_run(Actor(Role.RUN_LEADER))
+    assert not _can_delete_run(Actor(Role.RUNNER))

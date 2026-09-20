@@ -11,6 +11,7 @@ Insight brief (authenticated brief authors):
 - POST /runs/{run_id}/brief/draft
 - POST /runs/{run_id}/brief/export
 """
+
 import datetime
 from typing import Annotated
 
@@ -21,6 +22,7 @@ from app.models.user import User
 from app.modules.rbac.permissions import BRIEF_GENERATOR_ROLES
 from app.modules.runs import service
 from app.modules.runs.schemas import (
+    AssignableSensorOut,
     BookingOut,
     BriefDraftOut,
     BriefFactsOut,
@@ -29,6 +31,7 @@ from app.modules.runs.schemas import (
     InvitationCreated,
     InvitationDetails,
     InvitationsRequest,
+    JoinRunOut,
     JoinRunRequest,
     ParticipantsRequest,
     RunCreate,
@@ -94,6 +97,28 @@ async def list_pending_runs(db: DbSession, current_user: CurrentUser):
     return await service.list_pending_runs(db, current_user)
 
 
+@router.get("/sensors", response_model=list[AssignableSensorOut])
+async def list_assignable_sensors(
+    db: DbSession,
+    current_user: CurrentUser,
+    hub_id: int | None = Query(default=None, gt=0),
+):
+    return await service.list_assignable_sensors(
+        db,
+        current_user,
+        hub_id=hub_id,
+    )
+
+
+@router.get("/by-slug/{slug}", response_model=RunOut)
+async def get_run_by_slug(
+    slug: str,
+    db: DbSession,
+    current_user: OptionalCurrentUser,
+):
+    return await service.get_run_by_slug(db, slug, current_user)
+
+
 @router.get("/invitations/{token}", response_model=InvitationDetails)
 async def get_invitation(token: str, db: DbSession):
     return await service.get_invitation_details(db, token)
@@ -101,7 +126,7 @@ async def get_invitation(token: str, db: DbSession):
 
 @router.post(
     "/invitations/{token}/accept",
-    response_model=BookingOut,
+    response_model=JoinRunOut,
     status_code=status.HTTP_201_CREATED,
 )
 async def accept_invitation(
@@ -132,6 +157,12 @@ async def update_run(
     return await service.update_run(db, run_id, data, current_user)
 
 
+@router.delete("/{run_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_run(run_id: int, db: DbSession, current_user: CurrentUser):
+    await service.delete_run(db, run_id, current_user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/{run_id}/approve", response_model=RunDecisionOut)
 async def approve_run(
     run_id: int,
@@ -145,13 +176,24 @@ async def approve_run(
 
 
 @router.post("/{run_id}/reject", response_model=RunDecisionOut)
-async def reject_run(run_id: int, db: DbSession, current_user: CurrentUser):
-    return await service.decide_run(db, run_id, current_user, approve=False)
+async def reject_run(
+    run_id: int,
+    db: DbSession,
+    current_user: CurrentUser,
+    background_tasks: BackgroundTasks,
+):
+    return await service.decide_run(
+        db,
+        run_id,
+        current_user,
+        approve=False,
+        background_tasks=background_tasks,
+    )
 
 
 @router.post(
     "/{run_id}/join",
-    response_model=BookingOut,
+    response_model=JoinRunOut,
     status_code=status.HTTP_201_CREATED,
 )
 async def join_run(
@@ -159,8 +201,9 @@ async def join_run(
     data: JoinRunRequest,
     db: DbSession,
     current_user: CurrentUser,
+    background_tasks: BackgroundTasks,
 ):
-    return await service.join_run(db, run_id, data, current_user)
+    return await service.join_run(db, run_id, data, current_user, background_tasks)
 
 
 @router.delete("/{run_id}/join", status_code=status.HTTP_204_NO_CONTENT)
@@ -184,8 +227,15 @@ async def add_participants(
     data: ParticipantsRequest,
     db: DbSession,
     current_user: CurrentUser,
+    background_tasks: BackgroundTasks,
 ):
-    return await service.add_participants(db, run_id, data, current_user)
+    return await service.add_participants(
+        db,
+        run_id,
+        data,
+        current_user,
+        background_tasks,
+    )
 
 
 @router.post(

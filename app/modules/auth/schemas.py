@@ -5,12 +5,12 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 class RegisterRequest(BaseModel):
-    """Minimal signup — everything else (bio, hub, whatsapp, etc.) is
-    filled in later via a separate profile-completion endpoint, not here."""
+    """Account details plus the user's optional nearest published hub."""
 
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
     email: EmailStr
+    hub_id: int | None = Field(default=None, gt=0)
     # bcrypt only uses the first 72 bytes of a password — capped here so
     # nothing past that point is silently ignored. (Bytes, not characters:
     # multi-byte UTF-8 passwords could still exceed 72 bytes under 72
