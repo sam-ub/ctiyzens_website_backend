@@ -56,8 +56,19 @@ class RunWriteBase(BaseModel):
     country: str = Field(min_length=1, max_length=255)
     hub_ref_id: int = Field(gt=0)
     project_id: int | None = Field(default=None, gt=0)
-    whatsapp_link: HttpUrl | None = None
+    whatsapp_link: HttpUrl
+    sensor_package_names: list[str] = Field(min_length=1, max_length=100)
     route: dict[str, Any]
+
+    @field_validator("sensor_package_names")
+    @classmethod
+    def sensors_are_unique(cls, value: list[str]) -> list[str]:
+        cleaned = [sensor.strip() for sensor in value]
+        if any(not sensor for sensor in cleaned):
+            raise ValueError("Sensor IDs cannot be blank.")
+        if len(set(cleaned)) != len(cleaned):
+            raise ValueError("A sensor can only be selected once.")
+        return cleaned
 
     @field_validator("route", mode="before")
     @classmethod
@@ -83,13 +94,32 @@ class RunUpdate(BaseModel):
     hub_ref_id: int | None = Field(default=None, gt=0)
     project_id: int | None = Field(default=None, gt=0)
     whatsapp_link: HttpUrl | None = None
+    sensor_package_names: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+    )
     route: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def contains_changes(self):
         if not self.model_fields_set:
             raise ValueError("At least one field must be provided.")
+        if "whatsapp_link" in self.model_fields_set and self.whatsapp_link is None:
+            raise ValueError("A WhatsApp group link is required.")
         return self
+
+    @field_validator("sensor_package_names")
+    @classmethod
+    def sensors_are_unique(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned = [sensor.strip() for sensor in value]
+        if any(not sensor for sensor in cleaned):
+            raise ValueError("Sensor IDs cannot be blank.")
+        if len(set(cleaned)) != len(cleaned):
+            raise ValueError("A sensor can only be selected once.")
+        return cleaned
 
     @field_validator("route", mode="before")
     @classmethod
@@ -101,6 +131,7 @@ class RunOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    public_slug: str
     run_name: str | None
     run_description: str | None
     run_distance: float | None
@@ -122,6 +153,7 @@ class RunOut(BaseModel):
     cct_status: str | None
     participant_count: int = 0
     is_joined: bool = False
+    sensor_package_names: list[str] = Field(default_factory=list)
 
     @field_validator("route", mode="before")
     @classmethod
@@ -158,6 +190,13 @@ class JoinRunRequest(BaseModel):
     whatsapp_number: str = Field(min_length=5, max_length=255)
 
 
+class AssignableSensorOut(BaseModel):
+    sensor_package_name: str
+    hub_id: int | None
+    hub_name: str | None
+    city: str | None
+
+
 class BookingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -169,6 +208,11 @@ class BookingOut(BaseModel):
     runner_shirt_size: str | None
     email_address: str | None
     whatsapp_number: str | None
+
+
+class JoinRunOut(BaseModel):
+    booking: BookingOut
+    whatsapp_group_chat_link: str
 
 
 class ParticipantEntry(BaseModel):

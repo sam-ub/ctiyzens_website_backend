@@ -1,6 +1,7 @@
 """
 Business logic for the runs module.
 """
+
 import datetime
 import json
 import logging
@@ -22,12 +23,14 @@ from app.core.exceptions import (
     PermissionDeniedError,
     UnauthorizedError,
 )
-from app.models.run import Run, RunBooking, RunInvitation
+from app.models.run import Run, RunBooking, RunInvitation, RunSensorAssignment
 from app.models.user import Role, User
 from app.modules.media import s3
+from app.modules.notifications import service as notification_service
 from app.modules.runs import brief_facts, brief_llm, brief_pptx, repository
 from app.modules.runs.schemas import (
     AirQualityFacts,
+    AssignableSensorOut,
     BookingOut,
     BriefDraftOut,
     BriefFactsOut,
@@ -37,6 +40,7 @@ from app.modules.runs.schemas import (
     InvitationCreated,
     InvitationDetails,
     InvitationsRequest,
+    JoinRunOut,
     JoinRunRequest,
     ObservationFacts,
     ObservationOut,
@@ -55,7 +59,8 @@ from app.modules.runs.schemas import (
     SessionReadingsOut,
     TagCount,
 )
-from app.tasks.email import send_run_invitation_email
+from app.modules.runs.slugs import slug_base
+from app.tasks.email import send_run_invitation_email, send_run_joined_email
 from app.tasks.spotteron import publish_run_to_spotteron
 
 logger = logging.getLogger(__name__)
@@ -76,6 +81,7 @@ RUN_APPROVER_ROLES = {
     Role.ADMIN,
 }
 RUN_STAFF_ROLES = RUN_APPROVER_ROLES
+RUN_DELETER_ROLES = {Role.ADMIN, Role.HUB_SUPERVISOR}
 
 
 def _run_out(
@@ -83,13 +89,21 @@ def _run_out(
     *,
     participant_count: int = 0,
     is_joined: bool = False,
+    expose_whatsapp: bool = False,
 ) -> RunOut:
     hub = run.__dict__.get("hub")
+    assignments = run.__dict__.get("sensor_assignments", [])
     return RunOut.model_validate(run).model_copy(
         update={
             "hub_name": hub.hub_name if hub is not None else None,
             "participant_count": participant_count,
             "is_joined": is_joined,
+            "whatsapp_group_chat_link": (
+                run.whatsapp_group_chat_link if expose_whatsapp else None
+            ),
+            "sensor_package_names": [
+                assignment.sensor_package_name for assignment in assignments
+            ],
         }
     )
 
@@ -99,6 +113,7 @@ async def _runs_out(
     runs: list[Run],
     *,
     user_id: int | None = None,
+    expose_private: bool = False,
 ) -> list[RunOut]:
     counts, joined = await repository.booking_metadata(
         db,
@@ -110,6 +125,7 @@ async def _runs_out(
             run,
             participant_count=counts.get(run.id, 0),
             is_joined=run.id in joined,
+            expose_whatsapp=expose_private or run.id in joined,
         )
         for run in runs
     ]
@@ -134,6 +150,30 @@ def route_distance_km(route: dict) -> float:
         )
         distance += 2 * 6371.0088 * math.asin(math.sqrt(a))
     return round(distance, 3)
+
+
+async def _unique_public_slug(db: AsyncSession, name: str) -> str:
+    base = slug_base(name)
+    candidate = base
+    suffix = 2
+    while await repository.public_slug_exists(db, candidate):
+        candidate = f"{base}-{suffix}"
+        suffix += 1
+    return candidate
+
+
+async def _validated_sensors(
+    db: AsyncSession,
+    sensor_package_names: list[str],
+):
+    sensors = await repository.get_working_sensors(db, sensor_package_names)
+    found = {sensor.sensor_package_name for sensor in sensors}
+    missing = [name for name in sensor_package_names if name not in found]
+    if missing:
+        raise ConflictError(
+            "These sensors are unavailable or not working: " + ", ".join(missing)
+        )
+    return sensors
 
 
 def _ensure_hub_scoped(user: User, hub_id: int) -> None:
@@ -161,12 +201,24 @@ def _can_staff_run(user: User, run: Run) -> bool:
     )
 
 
+def _can_delete_run(user: User) -> bool:
+    return user.role in RUN_DELETER_ROLES
+
+
 def _is_upcoming_published(run: Run) -> bool:
     return (
         run.cct_status in repository.PUBLISHED_STATUSES
         and run.date is not None
         and run.date >= datetime.datetime.now(datetime.UTC).date()
     )
+
+
+def _whatsapp_group_link(run: Run) -> str:
+    if not run.whatsapp_group_chat_link:
+        raise ConflictError(
+            "This run does not have a WhatsApp group yet. Ask the organiser to add one."
+        )
+    return run.whatsapp_group_chat_link
 
 
 async def _validated_hub_and_project(
@@ -190,9 +242,7 @@ async def list_runs(
     if filters.personal and user is None:
         raise UnauthorizedError("Sign in to view your past runs.")
     staff_hub_id = (
-        user.hub_id
-        if user is not None and user.role in RUN_STAFF_ROLES
-        else None
+        user.hub_id if user is not None and user.role in RUN_STAFF_ROLES else None
     )
     runs = await repository.list_runs(
         db,
@@ -205,7 +255,7 @@ async def list_runs(
 
 async def list_my_runs(db: AsyncSession, user: User) -> list[RunOut]:
     runs = await repository.list_organiser_runs(db, user.id)
-    return await _runs_out(db, runs, user_id=user.id)
+    return await _runs_out(db, runs, user_id=user.id, expose_private=True)
 
 
 async def list_pending_runs(db: AsyncSession, user: User) -> list[RunOut]:
@@ -223,7 +273,49 @@ async def list_pending_runs(db: AsyncSession, user: User) -> list[RunOut]:
         ]
     else:
         raise PermissionDeniedError()
-    return await _runs_out(db, runs, user_id=user.id)
+    return await _runs_out(db, runs, user_id=user.id, expose_private=True)
+
+
+async def get_run_by_slug(
+    db: AsyncSession,
+    slug: str,
+    user: User | None,
+) -> RunOut:
+    run = await repository.get_published_run_by_slug(db, slug)
+    if run is None or not _is_upcoming_published(run):
+        raise NotFoundError("Run not found.")
+    counts, joined = await repository.booking_metadata(
+        db,
+        [run.id],
+        runner_id=user.id if user else None,
+    )
+    is_joined = run.id in joined
+    return _run_out(
+        run,
+        participant_count=counts.get(run.id, 0),
+        is_joined=is_joined,
+        expose_whatsapp=is_joined,
+    )
+
+
+async def list_assignable_sensors(
+    db: AsyncSession,
+    user: User,
+    *,
+    hub_id: int | None,
+) -> list[AssignableSensorOut]:
+    if user.role not in RUN_CREATOR_ROLES:
+        raise PermissionDeniedError("Your role cannot assign sensors to runs.")
+    sensors = await repository.list_assignable_sensors(db, hub_id=hub_id)
+    return [
+        AssignableSensorOut(
+            sensor_package_name=sensor.sensor_package_name,
+            hub_id=sensor.hub_id,
+            hub_name=sensor.hub.hub_name if sensor.hub else None,
+            city=sensor.city,
+        )
+        for sensor in sensors
+    ]
 
 
 def _queue_spotteron_publish(
@@ -253,10 +345,12 @@ async def create_run(
         _ensure_hub_scoped(user, data.hub_ref_id)
 
     hub = await _validated_hub_and_project(db, data.hub_ref_id, data.project_id)
+    await _validated_sensors(db, data.sensor_package_names)
     coordinates = _route_coordinates(data.route)
     last_lon, last_lat = coordinates[-1][:2]
     run = Run(
         run_name=data.run_name,
+        public_slug=await _unique_public_slug(db, data.run_name),
         run_description=data.description,
         run_distance=route_distance_km(data.route),
         run_image=str(data.image_url) if data.image_url else None,
@@ -273,15 +367,15 @@ async def create_run(
         project_id=data.project_id,
         organiser_email_address=user.email,
         organiser_id=user.id,
-        whatsapp_group_chat_link=(
-            str(data.whatsapp_link) if data.whatsapp_link else None
-        ),
-        cct_status=(
-            "pending" if user.role == Role.RUN_LEADER else PUBLISHED_STATUS
-        ),
+        whatsapp_group_chat_link=str(data.whatsapp_link),
+        cct_status=("pending" if user.role == Role.RUN_LEADER else PUBLISHED_STATUS),
         cct_created=datetime.datetime.now(datetime.UTC).replace(tzinfo=None),
     )
     run.hub = hub
+    run.sensor_assignments = [
+        RunSensorAssignment(sensor_package_name=name)
+        for name in data.sensor_package_names
+    ]
     db.add(run)
     try:
         await db.flush()
@@ -307,7 +401,35 @@ async def create_run(
         await db.rollback()
         raise
     _queue_spotteron_publish(background_tasks, run)
-    return _run_out(run, participant_count=1, is_joined=True)
+    if run.cct_status == "pending":
+        coordinators = await notification_service.users_with_roles(
+            db,
+            {Role.HUB_COORDINATOR},
+            hub_id=run.hub_ref_id,
+        )
+        network_reviewers = await notification_service.users_with_roles(
+            db,
+            {Role.HUB_SUPERVISOR, Role.ADMIN},
+        )
+        await notification_service.deliver(
+            db,
+            [*coordinators, *network_reviewers],
+            notification_type="run_submitted",
+            title=f"Run awaiting approval: {run.run_name or 'Untitled run'}",
+            body=(
+                f"{user.first_name} {user.last_name} submitted a run for "
+                f"{run.hub.hub_name if run.hub else 'their hub'}."
+            ),
+            href="/dashboard/approvals",
+            background_tasks=background_tasks,
+            exclude_user_id=user.id,
+        )
+    return _run_out(
+        run,
+        participant_count=1,
+        is_joined=True,
+        expose_whatsapp=True,
+    )
 
 
 async def update_run(
@@ -320,7 +442,9 @@ async def update_run(
     if run is None:
         raise NotFoundError("Run not found.")
     if run.cct_status not in repository.EDITABLE_STATUSES:
-        raise ConflictError("Only pending, draft, changes-requested, or rejected runs can be edited.")
+        raise ConflictError(
+            "Only pending, draft, changes-requested, or rejected runs can be edited."
+        )
     if not _can_manage_run(user, run):
         raise PermissionDeniedError()
 
@@ -332,6 +456,8 @@ async def update_run(
         _ensure_hub_scoped(user, target_hub_id)
     target_project_id = changes.get("project_id", run.project_id)
     hub = await _validated_hub_and_project(db, target_hub_id, target_project_id)
+    if "sensor_package_names" in changes:
+        await _validated_sensors(db, changes["sensor_package_names"])
 
     if (
         "date" in changes
@@ -346,6 +472,12 @@ async def update_run(
         "whatsapp_link": "whatsapp_group_chat_link",
     }
     for field, value in changes.items():
+        if field == "sensor_package_names":
+            run.sensor_assignments = [
+                RunSensorAssignment(sensor_package_name=name)
+                for name in value
+            ]
+            continue
         if field == "route":
             run.route = json.dumps(value, separators=(",", ":"))
             run.run_distance = route_distance_km(value)
@@ -366,14 +498,27 @@ async def update_run(
     except Exception:
         await db.rollback()
         raise
-    counts, joined = await repository.booking_metadata(
-        db, [run.id], runner_id=user.id
-    )
+    counts, joined = await repository.booking_metadata(db, [run.id], runner_id=user.id)
     return _run_out(
         run,
         participant_count=counts.get(run.id, 0),
         is_joined=run.id in joined,
+        expose_whatsapp=True,
     )
+
+
+async def delete_run(db: AsyncSession, run_id: int, user: User) -> None:
+    run = await repository.get_run(db, run_id)
+    if run is None:
+        raise NotFoundError("Run not found.")
+    if not _can_delete_run(user):
+        raise PermissionDeniedError("Only an admin or hub supervisor can delete a run.")
+    try:
+        await repository.delete_run(db, run)
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
 
 
 async def decide_run(
@@ -391,12 +536,55 @@ async def decide_run(
         raise PermissionDeniedError()
     if run.cct_status not in repository.EDITABLE_STATUSES:
         raise ConflictError("This run has already been decided.")
+    if approve:
+        _whatsapp_group_link(run)
+        if not run.sensor_assignments:
+            raise ConflictError("Assign at least one working sensor before approval.")
+        await _validated_sensors(
+            db,
+            [assignment.sensor_package_name for assignment in run.sensor_assignments],
+        )
     run.cct_status = PUBLISHED_STATUS if approve else REJECTED_STATUS
     run.cct_modified = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
     await db.commit()
     if approve:
         _queue_spotteron_publish(background_tasks, run)
+    organiser = await db.get(User, run.organiser_id) if run.organiser_id else None
+    if organiser is not None:
+        decision = "approved" if approve else "rejected"
+        await notification_service.deliver(
+            db,
+            [organiser],
+            notification_type=f"run_{decision}",
+            title=f"Your run was {decision}",
+            body=f"{run.run_name or 'Your run'} was {decision}.",
+            href="/dashboard/runs",
+            background_tasks=background_tasks,
+            exclude_user_id=user.id,
+        )
     return RunDecisionOut(id=run.id, status=run.cct_status)
+
+
+async def _notify_organiser_of_join(
+    db: AsyncSession,
+    run: Run,
+    runner: User,
+    background_tasks: BackgroundTasks | None,
+) -> None:
+    if run.organiser_id is None:
+        return
+    organisers = await repository.get_users(db, [run.organiser_id])
+    run_name = run.run_name or "your run"
+    await notification_service.deliver(
+        db,
+        organisers,
+        notification_type="run_joined",
+        title=f"New runner joined {run_name}",
+        body=f"{runner.first_name} {runner.last_name} joined {run_name}.",
+        href="/dashboard/runs",
+        background_tasks=background_tasks,
+        exclude_user_id=runner.id,
+    )
 
 
 async def join_run(
@@ -404,12 +592,14 @@ async def join_run(
     run_id: int,
     data: JoinRunRequest,
     user: User,
-) -> BookingOut:
+    background_tasks: BackgroundTasks | None = None,
+) -> JoinRunOut:
     run = await repository.get_run(db, run_id)
     if run is None:
         raise NotFoundError("Run not found.")
     if not _is_upcoming_published(run):
         raise ConflictError("Only published upcoming runs can be joined.")
+    whatsapp_group_link = _whatsapp_group_link(run)
     if await repository.find_booking(db, run_id, user.id):
         raise ConflictError("You have already joined this run.")
     booking = RunBooking(
@@ -433,7 +623,20 @@ async def join_run(
     except IntegrityError as exc:
         await db.rollback()
         raise ConflictError("You have already joined this run.") from exc
-    return BookingOut.model_validate(booking)
+    await _notify_organiser_of_join(db, run, user, background_tasks)
+    if background_tasks is not None:
+        background_tasks.add_task(
+            send_run_joined_email,
+            user.email,
+            user.first_name,
+            run.run_name or "Cityzens run",
+            run.public_slug,
+            whatsapp_group_link,
+        )
+    return JoinRunOut(
+        booking=BookingOut.model_validate(booking),
+        whatsapp_group_chat_link=whatsapp_group_link,
+    )
 
 
 async def list_participants(
@@ -463,12 +666,14 @@ async def add_participants(
     run_id: int,
     data: ParticipantsRequest,
     user: User,
+    background_tasks: BackgroundTasks | None = None,
 ) -> list[BookingOut]:
     run = await repository.get_run(db, run_id)
     if run is None:
         raise NotFoundError("Run not found.")
     if user.role not in RUN_STAFF_ROLES or not _can_staff_run(user, run):
         raise PermissionDeniedError()
+    whatsapp_group_link = _whatsapp_group_link(run)
     entries = {entry.user_id: entry for entry in data.participants}
     users = await repository.get_users(db, list(entries))
     users_by_id = {participant.id: participant for participant in users}
@@ -515,7 +720,33 @@ async def add_participants(
             await db.refresh(booking)
     except IntegrityError as exc:
         await db.rollback()
-        raise ConflictError("One or more users are already booked on this run.") from exc
+        raise ConflictError(
+            "One or more users are already booked on this run."
+        ) from exc
+    await notification_service.deliver(
+        db,
+        list(users_by_id.values()),
+        notification_type="run_invitation",
+        title=f"You've been added to {run.run_name or 'a Cityzens run'}",
+        body=(
+            f"{user.first_name} {user.last_name} added you to "
+            f"{run.run_name or 'a Cityzens run'}."
+        ),
+        href="/dashboard/runs",
+        background_tasks=background_tasks,
+        exclude_user_id=user.id,
+        queue_email=False,
+    )
+    if background_tasks is not None:
+        for participant in users_by_id.values():
+            background_tasks.add_task(
+                send_run_joined_email,
+                participant.email,
+                participant.first_name,
+                run.run_name or "Cityzens run",
+                run.public_slug,
+                whatsapp_group_link,
+            )
     return [BookingOut.model_validate(booking) for booking in bookings]
 
 
@@ -531,6 +762,7 @@ async def create_invitations(
         raise NotFoundError("Run not found.")
     if user.role not in RUN_STAFF_ROLES or not _can_staff_run(user, run):
         raise PermissionDeniedError()
+    whatsapp_group_link = _whatsapp_group_link(run)
     normalized = [str(email).casefold() for email in data.emails]
     registered = await repository.registered_emails(db, normalized)
     if registered:
@@ -570,6 +802,7 @@ async def create_invitations(
             invitation.email,
             invitation.token,
             run.run_name or "Cityzens run",
+            whatsapp_group_link,
         )
     return [
         InvitationCreated(email=invitation.email, expires_at=invitation.expires_at)
@@ -607,18 +840,15 @@ async def accept_invitation(
     db: AsyncSession,
     token: str,
     data: InvitationAcceptRequest,
-) -> BookingOut:
+) -> JoinRunOut:
     invitation = await repository.get_invitation(db, token, for_update=True)
     if invitation is None:
         raise NotFoundError("Invitation not found.")
     _ensure_valid_invitation(invitation)
     if not _is_upcoming_published(invitation.run):
         raise ConflictError("This run is no longer open for bookings.")
-    if (
-        await repository.registered_emails(
-            db, [invitation.email_normalized]
-        )
-    ):
+    whatsapp_group_link = _whatsapp_group_link(invitation.run)
+    if await repository.registered_emails(db, [invitation.email_normalized]):
         raise ConflictError(
             "This email now belongs to a registered user; join while signed in."
         )
@@ -642,7 +872,10 @@ async def accept_invitation(
     except IntegrityError as exc:
         await db.rollback()
         raise ConflictError("This invitation has already been accepted.") from exc
-    return BookingOut.model_validate(booking)
+    return JoinRunOut(
+        booking=BookingOut.model_validate(booking),
+        whatsapp_group_chat_link=whatsapp_group_link,
+    )
 
 
 async def get_run_readings(
@@ -673,7 +906,9 @@ async def get_run_readings(
 
     by_session: dict[int, list[ReadingOut]] = defaultdict(list)
     for measurement in measurements:
-        by_session[measurement.session_id].append(ReadingOut.model_validate(measurement))
+        by_session[measurement.session_id].append(
+            ReadingOut.model_validate(measurement)
+        )
 
     session_payloads = [
         SessionReadingsOut(
@@ -774,9 +1009,7 @@ def _air_quality_facts(
             sensor_duration = max(
                 0,
                 int(
-                    (
-                        session.end_time_local - session.start_time_local
-                    ).total_seconds()
+                    (session.end_time_local - session.start_time_local).total_seconds()
                     // 60
                 ),
             )
@@ -845,8 +1078,12 @@ def _observation_facts(rows, total: int) -> ObservationFacts:
     ]
     return ObservationFacts(
         total=total,
-        positive_tags=brief_facts.count_tags([row.positive_features_spot for row in rows]),
-        negative_tags=brief_facts.count_tags([row.negative_features_spot for row in rows]),
+        positive_tags=brief_facts.count_tags(
+            [row.positive_features_spot for row in rows]
+        ),
+        negative_tags=brief_facts.count_tags(
+            [row.negative_features_spot for row in rows]
+        ),
         types=type_counts,
         snippets=snippets,
         photo_urls=photos,
@@ -864,9 +1101,12 @@ async def get_brief_facts(db: AsyncSession, run_id: int) -> BriefFactsOut:
     counts, _ = await repository.booking_metadata(db, [run.id])
     sessions = await repository.list_sessions_for_run(db, run.id)
     session_ids = [session.id for session in sessions]
-    readings_count, mean, maximum, minimum = await repository.measurement_stats_for_sessions(
-        db, session_ids
-    )
+    (
+        readings_count,
+        mean,
+        maximum,
+        minimum,
+    ) = await repository.measurement_stats_for_sessions(db, session_ids)
     stats_by_session = await repository.measurement_stats_by_session(db, session_ids)
     sampled_measurements = await repository.sample_measurements_per_session(
         db, session_ids, per_session=180
@@ -923,7 +1163,9 @@ async def _cover_image(url: str | None) -> bytes | None:
     try:
         return await run_in_threadpool(s3.fetch_run_image, object_key)
     except (ValueError, s3.S3ConfigurationError, s3.S3DownloadError):
-        logger.warning("Could not read the run image for the brief cover", exc_info=True)
+        logger.warning(
+            "Could not read the run image for the brief cover", exc_info=True
+        )
         return None
 
 

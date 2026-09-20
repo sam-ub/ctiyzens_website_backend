@@ -21,15 +21,22 @@ from app.core.deps import require_role
 from app.models.user import User
 from app.modules.media import s3
 from app.modules.media.schemas import (
+    MAX_DEVICE_REPORT_IMAGE_BYTES,
     MAX_PROJECT_IMAGE_BYTES,
     MAX_RUN_IMAGE_BYTES,
+    DeviceReportImageUploadRequest,
+    DeviceReportImageUploadResponse,
     PresignUploadRequest,
     PresignUploadResponse,
     ProjectImageUploadResponse,
     RunImageUploadRequest,
     RunImageUploadResponse,
 )
-from app.modules.rbac.permissions import PROJECT_CREATOR_ROLES, RUN_CREATOR_ROLES
+from app.modules.rbac.permissions import (
+    DEVICE_STAFF_ROLES,
+    PROJECT_CREATOR_ROLES,
+    RUN_CREATOR_ROLES,
+)
 
 router = APIRouter(prefix="/media", tags=["media"])
 logger = logging.getLogger(__name__)
@@ -41,6 +48,10 @@ ProjectMediaUploader = Annotated[
 RunMediaUploader = Annotated[
     User,
     Depends(require_role(*RUN_CREATOR_ROLES)),
+]
+DeviceReportMediaUploader = Annotated[
+    User,
+    Depends(require_role(*DEVICE_STAFF_ROLES)),
 ]
 
 
@@ -129,7 +140,9 @@ def get_project_image(object_key: str):
     try:
         download_url = s3.generate_project_image_download(object_key)
     except ValueError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project image not found.") from exc
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Project image not found."
+        ) from exc
     except s3.S3ConfigurationError as exc:
         logger.error("S3 media configuration is incomplete: %s", exc)
         raise HTTPException(
@@ -206,6 +219,86 @@ def get_run_image(object_key: str):
         ) from exc
     except s3.S3PresignError as exc:
         logger.exception("Could not generate S3 run-image download URL")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Media download service is unavailable.",
+        ) from exc
+    return RedirectResponse(
+        download_url,
+        status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@router.post(
+    "/device-report-images",
+    response_model=DeviceReportImageUploadResponse,
+)
+async def upload_device_report_image(
+    request: Request,
+    _uploader: DeviceReportMediaUploader,
+    file: Annotated[UploadFile, File()],
+    sensor_package_name: Annotated[str, Form(min_length=1, max_length=255)],
+):
+    content = await file.read(MAX_DEVICE_REPORT_IMAGE_BYTES + 1)
+    await file.close()
+    try:
+        upload = DeviceReportImageUploadRequest(
+            file_name=file.filename or "image",
+            content_type=file.content_type or "",
+            size_bytes=len(content),
+            sensor_package_name=sensor_package_name,
+        )
+        stored = await run_in_threadpool(
+            s3.store_device_report_image,
+            upload,
+            content,
+        )
+        stable_url = request.url_for(
+            "get_device_report_image",
+            object_key=stored.object_key,
+        )
+        return stored.model_copy(update={"file_url": str(stable_url)})
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Choose a valid JPG, PNG, WebP or AVIF image up to 10 MB.",
+        ) from exc
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Media uploads are not configured.",
+        ) from exc
+    except s3.S3UploadError as exc:
+        logger.exception("Could not store device report image in S3")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Media upload service is unavailable.",
+        ) from exc
+
+
+@router.get(
+    "/device-report-images/{object_key:path}",
+    name="get_device_report_image",
+    response_class=RedirectResponse,
+)
+def get_device_report_image(object_key: str):
+    try:
+        download_url = s3.generate_device_report_image_download(object_key)
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            "Device report image not found.",
+        ) from exc
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Media downloads are not configured.",
+        ) from exc
+    except s3.S3PresignError as exc:
+        logger.exception("Could not generate device report image URL")
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY,
             "Media download service is unavailable.",

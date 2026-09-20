@@ -22,6 +22,7 @@ unrelated to any real password, but fatal on every first hash/verify call.
 Only phpass (a separate, unaffected passlib handler) still goes through
 passlib.
 """
+
 import base64
 import hashlib
 import hmac
@@ -53,7 +54,9 @@ def hash_password(password: str) -> str:
 
 def _wp_pre_hash(plain_password: str) -> bytes:
     """Base64-encoded HMAC-SHA384 of the password, keyed with 'wp-sha384'."""
-    digest = hmac.new(b"wp-sha384", plain_password.encode("utf-8"), hashlib.sha384).digest()
+    digest = hmac.new(
+        b"wp-sha384", plain_password.encode("utf-8"), hashlib.sha384
+    ).digest()
     return base64.b64encode(digest)
 
 
@@ -65,7 +68,7 @@ def _verify_wp_password(plain_password: str, wp_hash: str) -> bool:
     if not wp_hash.startswith("$wp"):
         raise ValueError("Not a $wp format hash")
 
-    actual_bcrypt_hash = wp_hash[len("$wp"):]  # strip the $wp prefix -> $2y$...
+    actual_bcrypt_hash = wp_hash[len("$wp") :]  # strip the $wp prefix -> $2y$...
 
     # WordPress trims the password when hashing but not when checking, so a
     # stored hash may correspond to the trimmed form.
@@ -97,19 +100,33 @@ def verify_password(plain_password: str, stored_hash: str) -> bool:
 def needs_rehash(stored_hash: str) -> bool:
     """True for anything still in a WordPress format — the auth service
     should re-hash these to plain bcrypt right after a successful verify."""
-    return stored_hash.startswith("$wp") or stored_hash.startswith("$P$") or stored_hash.startswith("$H$")
+    return (
+        stored_hash.startswith("$wp")
+        or stored_hash.startswith("$P$")
+        or stored_hash.startswith("$H$")
+    )
 
 
-def create_access_token(subject: str, extra_claims: dict[str, Any] | None = None) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+def create_access_token(
+    subject: str, extra_claims: dict[str, Any] | None = None
+) -> str:
+    expire = datetime.now(timezone.utc) + timedelta(
+        minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
+    )
     payload = {"sub": subject, "exp": expire, "type": "access", **(extra_claims or {})}
-    return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    return jwt.encode(
+        payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM
+    )
 
 
 def create_refresh_token(subject: str) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+    expire = datetime.now(timezone.utc) + timedelta(
+        days=settings.REFRESH_TOKEN_EXPIRE_DAYS
+    )
     payload = {"sub": subject, "exp": expire, "type": "refresh"}
-    return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    return jwt.encode(
+        payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM
+    )
 
 
 def create_password_reset_token(subject: str) -> str:
@@ -117,11 +134,24 @@ def create_password_reset_token(subject: str) -> str:
     # an access/refresh token even if it leaked.
     expire = datetime.now(timezone.utc) + timedelta(minutes=30)
     payload = {"sub": subject, "exp": expire, "type": "reset"}
-    return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    return jwt.encode(
+        payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM
+    )
+
+
+def create_websocket_ticket(subject: str) -> str:
+    """Mint a one-minute ticket so browser code never receives the access token."""
+    expire = datetime.now(timezone.utc) + timedelta(minutes=1)
+    payload = {"sub": subject, "exp": expire, "type": "websocket"}
+    return jwt.encode(
+        payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM
+    )
 
 
 def decode_token(token: str) -> dict[str, Any] | None:
     try:
-        return jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        return jwt.decode(
+            token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM]
+        )
     except JWTError:
         return None

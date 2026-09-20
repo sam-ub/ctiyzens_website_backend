@@ -6,7 +6,7 @@ through repository.py, not directly here.
 from fastapi import BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ConflictError, UnauthorizedError
+from app.core.exceptions import ConflictError, NotFoundError, UnauthorizedError
 from app.core.security import (
     create_access_token,
     create_password_reset_token,
@@ -19,12 +19,21 @@ from app.core.security import (
 from app.models.user import Role, User
 from app.modules.auth import repository
 from app.modules.auth.schemas import LoginResponse, RegisterRequest, TokenPair, UserOut
-from app.tasks.email import send_password_reset_email
+from app.tasks.email import send_password_reset_email, send_welcome_email
 
 
-async def register(db: AsyncSession, data: RegisterRequest) -> User:
+async def register(
+    db: AsyncSession,
+    data: RegisterRequest,
+    background_tasks: BackgroundTasks | None = None,
+) -> User:
     if await repository.get_by_email(db, data.email) is not None:
         raise ConflictError("An account with this email already exists.")
+
+    if data.hub_id is not None:
+        hub = await repository.get_published_hub(db, data.hub_id)
+        if hub is None:
+            raise NotFoundError("The selected hub is unavailable.")
 
     user = await repository.create_user(
         db,
@@ -33,8 +42,11 @@ async def register(db: AsyncSession, data: RegisterRequest) -> User:
         email=data.email,
         password_hash=hash_password(data.password),
         role=Role.RUNNER,
+        hub_id=data.hub_id,
     )
     await db.commit()
+    if background_tasks is not None:
+        background_tasks.add_task(send_welcome_email, user.email, user.first_name)
     return user
 
 

@@ -39,6 +39,15 @@ BRIEF_GENERATOR_ROLES: tuple[Role, ...] = (
     Role.COMMS,
     Role.ADMIN,
 )
+DEVICE_STAFF_ROLES: tuple[Role, ...] = (
+    Role.HUB_COORDINATOR,
+    Role.HUB_SUPERVISOR,
+    Role.ADMIN,
+)
+DEVICE_NETWORK_MANAGER_ROLES: tuple[Role, ...] = (
+    Role.HUB_SUPERVISOR,
+    Role.ADMIN,
+)
 
 PERMISSIONS: dict[str, set[Role]] = {
     "admin:full_access": {Role.ADMIN},
@@ -46,11 +55,16 @@ PERMISSIONS: dict[str, set[Role]] = {
     "runs:create": set(RUN_CREATOR_ROLES),
     "runs:edit": set(RUN_CREATOR_ROLES),
     "runs:approve": set(RUN_APPROVER_ROLES),
+    "runs:delete": {Role.ADMIN, Role.HUB_SUPERVISOR},
     "runs:manage_participants": set(RUN_STAFF_ROLES),
     "runs:join": set(Role),
     "runs:track": {Role.ADMIN, Role.RUN_LEADER, Role.RUN_TRACKER},
     "comms:manage": {Role.ADMIN, Role.COMMS},
     "users:search": {Role.ADMIN, Role.HUB_SUPERVISOR, Role.HUB_COORDINATOR},
+    "devices:view": set(DEVICE_STAFF_ROLES),
+    "devices:create": set(DEVICE_STAFF_ROLES),
+    "devices:report": set(DEVICE_STAFF_ROLES),
+    "devices:manage_network": set(DEVICE_NETWORK_MANAGER_ROLES),
     "projects:create": set(PROJECT_CREATOR_ROLES),
     "runs:generate_brief": set(BRIEF_GENERATOR_ROLES),
 }

@@ -4,6 +4,7 @@ Central app settings, loaded from environment variables / .env.
 Everything that varies between local, staging, and prod lives here — nothing
 else in the codebase should call os.getenv() directly.
 """
+
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -79,11 +80,19 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = "gemini-3.6-flash"
 
     # --- Email ---
+    RESEND_API_KEY: str = ""
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USER: str = ""
     SMTP_PASSWORD: str = ""
     EMAIL_FROM: str = "noreply@urbanbetter.science"
+    EMAIL_FROM_NAME: str = "Cityzens"
+    # Absolute, publicly reachable image URL for the email header. Left empty,
+    # the templates draw the wordmark in HTML instead — mail clients can't load
+    # a localhost URL, and images are blocked by default in most of them.
+    EMAIL_LOGO_URL: str = ""
+    FRONTEND_URL: str = "https://cityzens.urbanbetter.science"
+    WEBSOCKET_PUBLIC_URL: str = ""
 
     # --- Spotteron (mobile app activity import) ---
     # Client secret used to mint a short-lived OAuth Bearer token.
@@ -97,7 +106,9 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> list[str]:
-        return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+        return [
+            origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()
+        ]
 
     @property
     def effective_sslmode(self) -> str:

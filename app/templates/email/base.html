@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:v="urn:schemas-microsoft-com:vml">
+{#-
+  UrbanBetter Cityzens — shared email layout (brand refresh).
+
+  Drop-in compatible with app/tasks/email.py: uses the same context
+  (subject, preheader, heading, logo_url, frontend_url, action_url,
+  action_label, support_email, cyan, orange, navy).
+
+  Optional extras a child template or call site can set:
+    eyebrow   small uppercase label above the headline   (default: "Cityzens")
+    tagline   serif line in the black strip under hero   (default below)
+
+  Blocks:
+    hero          headline inside the cyan band (defaults to {{ heading }})
+    content       body copy
+    after_action  anything that sits under the button (tips, sign-off)
+
+  Brand reference: Cityzens Hub Brand Guidelines
+    Blue 1 #25A9E0 · Orange #F3722E · Black #000000 · Blue 4 #011343
+    Inter (headings/body) · Source Serif 4 (accent lines)
+    The logo never sits on the Blue 1 background, so it lives on white.
+-#}
+{%- set c_cyan = cyan | default('#25A9E0') -%}
+{%- set c_orange = orange | default('#F3722E') -%}
+{%- set c_ink = '#000000' -%}
+{%- set c_text = '#252525' -%}
+{%- set c_muted = '#5A6270' -%}
+{%- set c_page = '#F3F5FC' -%}
+{%- set c_rule = '#E3E8F2' -%}
+{%- set sans = "Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" -%}
+{%- set serif = "'Source Serif 4', Georgia, 'Times New Roman', serif" -%}
+
+<head>
+  <meta charset="utf-8">
+  <meta content="width=device-width, initial-scale=1.0" name="viewport">
+  <meta name="x-apple-disable-message-reformatting">
+  <meta name="color-scheme" content="light">
+  <meta name="supported-color-schemes" content="light">
+  <title>{{ subject }}</title>
+  <!--[if mso]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch><o:AllowPNG/></o:OfficeDocumentSettings></xml><![endif]-->
+  <!--[if !mso]><!-->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&family=Source+Serif+4:ital,wght@0,400;1,400&display=swap" rel="stylesheet">
+  <!--<![endif]-->
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 0; }
+    a[x-apple-data-detectors] { color: inherit !important; text-decoration: inherit !important; }
+    #MessageViewBody a { color: inherit; text-decoration: none; }
+    p { line-height: inherit; }
+
+    @media (max-width: 620px) {
+      .container { width: 100% !important; border-radius: 0 !important; }
+      .px { padding-left: 24px !important; padding-right: 24px !important; }
+      .hero-title { font-size: 30px !important; line-height: 1.1 !important; }
+      .tagline { font-size: 17px !important; }
+      .logo { width: 150px !important; }
+      .btn a { display: block !important; text-align: center !important; }
+      .step-num { width: 44px !important; font-size: 22px !important; }
+    }
+  </style>
+</head>
+
+<body style="margin: 0; padding: 0; background-color: {{ c_page }}; -webkit-text-size-adjust: none; text-size-adjust: none;">
+  {% if preheader %}
+  <div style="display: none; font-size: 1px; color: {{ c_page }}; line-height: 1px; max-height: 0; max-width: 0; opacity: 0; overflow: hidden;">
+    {{ preheader }}&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;
+  </div>
+  {% endif %}
+
+  <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: {{ c_page }};">
+    <tr>
+      <td align="center" style="padding: 32px 12px;">
+
+        <!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+        <table role="presentation" class="container" border="0" cellpadding="0" cellspacing="0" width="600"
+               style="width: 600px; max-width: 600px; background-color: #FFFFFF; border-radius: 10px; overflow: hidden;">
+
+          <!-- ============ Header: logo on white ============ -->
+          <tr>
+            <td class="px" style="padding: 28px 40px 24px;">
+              <a href="{{ frontend_url }}" style="text-decoration: none;">
+                {% if logo_url %}
+                <img class="logo" src="{{ logo_url }}" width="170" alt="UrbanBetter Cityzens"
+                     style="display: block; width: 170px; max-width: 170px; height: auto; border: 0;">
+                {% else %}
+                <!-- HTML lockup, used when EMAIL_LOGO_URL isn't set -->
+                <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="170" style="width: 170px;">
+                  <tr>
+                    <td style="background-color: {{ c_cyan }}; padding: 9px 10px 8px; font-family: {{ sans }}; font-size: 19px; line-height: 1; font-weight: 900; color: {{ c_ink }}; letter-spacing: -0.4px;">
+                      UrbanBetter
+                    </td>
+                  </tr>
+                  <tr>
+                    <td align="right" style="background-color: {{ c_ink }}; border-left: 5px solid {{ c_orange }}; padding: 7px 10px 9px; font-family: {{ serif }}; font-size: 20px; line-height: 1; color: #FFFFFF;">
+                      Cityzens
+                    </td>
+                  </tr>
+                </table>
+                {% endif %}
+              </a>
+            </td>
+          </tr>
+
+          <!-- ============ Hero: cyan band ============ -->
+          <tr>
+            <td class="px" style="background-color: {{ c_cyan }}; padding: 36px 40px 34px;">
+              <p style="margin: 0 0 12px; font-family: {{ sans }}; font-size: 12px; line-height: 1; font-weight: 700; letter-spacing: 1.6px; text-transform: uppercase; color: {{ c_ink }};">
+                {{ eyebrow | default('Cityzens') }}
+              </p>
+              <h1 class="hero-title" style="margin: 0; font-family: {{ sans }}; font-size: 38px; line-height: 1.08; font-weight: 900; letter-spacing: -1px; color: {{ c_ink }};">
+                {% block hero %}{{ heading }}{% endblock %}
+              </h1>
+            </td>
+          </tr>
+
+          <!-- Black strip with orange edge — echoes the Cityzens logo block -->
+          <tr>
+            <td class="px tagline" style="background-color: {{ c_ink }}; border-left: 10px solid {{ c_orange }}; padding: 16px 40px 17px 30px; font-family: {{ serif }}; font-size: 19px; line-height: 1.35; font-style: italic; color: #FFFFFF;">
+              {{ tagline | default("A healthier city is everyone’s business.") }}
+            </td>
+          </tr>
+
+          <!-- ============ Body ============ -->
+          <tr>
+            <td class="px" style="padding: 36px 40px 8px; font-family: {{ sans }}; font-size: 16px; line-height: 1.65; color: {{ c_text }};">
+              {% block content %}{% endblock %}
+            </td>
+          </tr>
+
+          {% if action_url %}
+          <!-- ============ Call to action ============ -->
+          <tr>
+            <td class="px btn" style="padding: 12px 40px 8px;">
+              <!--[if mso]>
+              <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word"
+                           href="{{ action_url }}" style="height:50px;v-text-anchor:middle;width:260px;" arcsize="16%"
+                           stroke="f" fillcolor="{{ c_orange }}">
+                <w:anchorlock/>
+                <center style="color:#000000;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;">{{ action_label }} &rarr;</center>
+              </v:roundrect>
+              <![endif]-->
+              <!--[if !mso]><!-->
+              <a href="{{ action_url }}"
+                 style="display: inline-block; background-color: {{ c_orange }}; color: {{ c_ink }}; font-family: {{ sans }}; font-size: 16px; line-height: 1; font-weight: 700; text-decoration: none; padding: 17px 30px; border-radius: 8px; mso-hide: all;">
+                {{ action_label }}&nbsp;&rarr;
+              </a>
+              <!--<![endif]-->
+            </td>
+          </tr>
+          <tr>
+            <td class="px" style="padding: 14px 40px 8px; font-family: {{ sans }}; font-size: 12px; line-height: 1.55; color: {{ c_muted }};">
+              Button not working? Paste this link into your browser:<br>
+              <a href="{{ action_url }}" style="color: {{ c_text }}; text-decoration: underline; word-break: break-all;">{{ action_url }}</a>
+            </td>
+          </tr>
+          {% endif %}
+
+          {% block after_action %}{% endblock %}
+
+          <tr><td style="height: 32px; line-height: 32px; font-size: 0;">&nbsp;</td></tr>
+
+          <!-- ============ Footer ============ -->
+          <tr>
+            <td class="px" style="background-color: {{ c_ink }}; border-top: 4px solid {{ c_orange }}; padding: 30px 40px 32px; font-family: {{ sans }}; font-size: 13px; line-height: 1.6; color: #BFC5CF;">
+              <p style="margin: 0 0 6px; font-family: {{ sans }}; font-size: 17px; line-height: 1.2; font-weight: 900; letter-spacing: -0.3px; color: #FFFFFF;">
+                UrbanBetter <span style="font-family: {{ serif }}; font-weight: 400; letter-spacing: 0;">Cityzens</span>
+              </p>
+              <p style="margin: 0 0 18px; color: #BFC5CF;">
+                Young people measuring the air they breathe, street by street.
+              </p>
+
+              <p style="margin: 0 0 18px; font-size: 13px; font-weight: 700;">
+                <a href="https://www.instagram.com/urbanbetter.science/" style="color: {{ c_cyan }}; text-decoration: none;">Instagram</a>
+                <span style="color: #4A4F57;">&nbsp;&nbsp;/&nbsp;&nbsp;</span>
+                <a href="https://www.linkedin.com/company/urbanbetter/" style="color: {{ c_cyan }}; text-decoration: none;">LinkedIn</a>
+                <span style="color: #4A4F57;">&nbsp;&nbsp;/&nbsp;&nbsp;</span>
+                <a href="https://twitter.com/urbanbetter" style="color: {{ c_cyan }}; text-decoration: none;">X</a>
+                <span style="color: #4A4F57;">&nbsp;&nbsp;/&nbsp;&nbsp;</span>
+                <a href="https://www.facebook.com/Urbanbetter.science" style="color: {{ c_cyan }}; text-decoration: none;">Facebook</a>
+              </p>
+
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
+                <tr><td style="border-top: 1px solid #2A2E35; font-size: 0; line-height: 0; height: 1px;">&nbsp;</td></tr>
+              </table>
+
+              <p style="margin: 16px 0 0; font-size: 12px; line-height: 1.6; color: #8A919C;">
+                Questions? Reply to this email or write to
+                <a href="mailto:{{ support_email }}" style="color: #FFFFFF; text-decoration: underline;">{{ support_email }}</a>.<br>
+                You're receiving this because you have a Cityzens account.
+                {% if frontend_url %}
+                <br><a href="{{ frontend_url }}" style="color: #FFFFFF; text-decoration: underline;">{{ frontend_url | replace('https://', '') | replace('http://', '') }}</a>
+                {% endif %}
+              </p>
+            </td>
+          </tr>
+
+        </table>
+        <!--[if mso]></td></tr></table><![endif]-->
+
+      </td>
+    </tr>
+  </table>
+</body>
+
+</html>

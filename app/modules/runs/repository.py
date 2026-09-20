@@ -3,11 +3,16 @@ Data-access for public run listing, AirCast readings, and Spotteron observations
 """
 import datetime
 
-from sqlalchemy import Integer, Numeric, cast, exists, func, or_, select
+from sqlalchemy import Integer, Numeric, cast, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
-from app.models.aircast import AircastSession, AircastSessionMeasurement
+from app.models.aircast import (
+    AircastDevice,
+    AircastSession,
+    AircastSessionMeasurement,
+    DeviceCondition,
+)
 from app.models.hub import Hub
 from app.models.project import Project
 from app.models.run import Run, RunBooking, RunInvitation
@@ -20,6 +25,13 @@ PENDING_STATUSES = ("pending", "draft", "changes")
 EDITABLE_STATUSES = (*PENDING_STATUSES, "rejected")
 
 
+def _run_load_options():
+    return (
+        selectinload(Run.hub),
+        selectinload(Run.sensor_assignments),
+    )
+
+
 async def list_runs(
     db: AsyncSession,
     filters: RunFilters,
@@ -29,7 +41,7 @@ async def list_runs(
 ) -> list[Run]:
     query = (
         select(Run)
-        .options(selectinload(Run.hub))
+        .options(*_run_load_options())
         .where(Run.cct_status.in_(PUBLISHED_STATUSES))
     )
     if filters.upcoming:
@@ -75,7 +87,23 @@ async def list_runs(
 
 
 async def get_run(db: AsyncSession, run_id: int) -> Run | None:
-    return await db.get(Run, run_id, options=(selectinload(Run.hub),))
+    return await db.get(Run, run_id, options=_run_load_options())
+
+
+async def get_published_run_by_slug(db: AsyncSession, slug: str) -> Run | None:
+    result = await db.execute(
+        select(Run)
+        .where(
+            Run.public_slug == slug,
+            Run.cct_status.in_(PUBLISHED_STATUSES),
+        )
+        .options(*_run_load_options())
+    )
+    return result.scalar_one_or_none()
+
+
+async def public_slug_exists(db: AsyncSession, slug: str) -> bool:
+    return bool(await db.scalar(select(exists().where(Run.public_slug == slug))))
 
 
 async def get_hub(db: AsyncSession, hub_id: int) -> Hub | None:
@@ -89,7 +117,7 @@ async def get_project(db: AsyncSession, project_id: int) -> Project | None:
 async def list_organiser_runs(db: AsyncSession, organiser_id: int) -> list[Run]:
     result = await db.execute(
         select(Run)
-        .options(selectinload(Run.hub))
+        .options(*_run_load_options())
         .where(Run.organiser_id == organiser_id)
         .order_by(Run.date.desc().nulls_last(), Run.id.desc())
     )
@@ -103,7 +131,7 @@ async def list_pending_runs(
 ) -> list[Run]:
     query = (
         select(Run)
-        .options(selectinload(Run.hub))
+        .options(*_run_load_options())
         .where(Run.cct_status.in_(PENDING_STATUSES))
     )
     if hub_id is not None:
@@ -190,6 +218,26 @@ async def delete_booking(
     return True
 
 
+async def delete_run(db: AsyncSession, run: Run) -> None:
+    """Remove a run after detaching rows that must outlive it.
+
+    Bookings go with the run. Sensor sessions and Spotteron observations
+    keep their measurements, but lose the run link so the FK does not block
+    the delete.
+    """
+    run_id = run.id
+    await db.execute(delete(RunBooking).where(RunBooking.run_id == run_id))
+    await db.execute(
+        update(AircastSession)
+        .where(AircastSession.run_id == run_id)
+        .values(run_id=None)
+    )
+    await db.execute(
+        update(SpotteronApi).where(SpotteronApi.run_id == run_id).values(run_id=None)
+    )
+    await db.delete(run)
+
+
 async def get_users(db: AsyncSession, user_ids: list[int]) -> list[User]:
     result = await db.execute(select(User).where(User.id.in_(user_ids)))
     return list(result.scalars().all())
@@ -242,6 +290,35 @@ async def list_sessions_for_run(db: AsyncSession, run_id: int) -> list[AircastSe
         .where(AircastSession.run_id == run_id)
         .options(selectinload(AircastSession.device))
         .order_by(AircastSession.start_time_local.asc().nulls_last(), AircastSession.id.asc())
+    )
+    return list(result.scalars().all())
+
+
+async def list_assignable_sensors(
+    db: AsyncSession,
+    *,
+    hub_id: int | None = None,
+) -> list[AircastDevice]:
+    query = (
+        select(AircastDevice)
+        .where(AircastDevice.device_condition == DeviceCondition.WORKING)
+        .options(selectinload(AircastDevice.hub))
+    )
+    if hub_id is not None:
+        query = query.where(AircastDevice.hub_id == hub_id)
+    result = await db.execute(query.order_by(AircastDevice.sensor_package_name))
+    return list(result.scalars().all())
+
+
+async def get_working_sensors(
+    db: AsyncSession,
+    sensor_package_names: list[str],
+) -> list[AircastDevice]:
+    result = await db.execute(
+        select(AircastDevice).where(
+            AircastDevice.sensor_package_name.in_(sensor_package_names),
+            AircastDevice.device_condition == DeviceCondition.WORKING,
+        )
     )
     return list(result.scalars().all())
 

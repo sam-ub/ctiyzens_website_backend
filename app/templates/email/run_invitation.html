@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{%- set eyebrow = "You’re invited" -%}
+
+{% block hero %}Join {{ run_name }}.{% endblock %}
+
+{% block content %}
+  <p style="margin: 0 0 16px;">
+    You’ve been invited to join <strong style="color: #000000;">{{ run_name }}</strong>.
+  </p>
+  <p style="margin: 0 0 16px;">
+    On a run you move through a planned route with your hub, carrying air-quality
+    sensors and logging what you see on the street. Walking pace is welcome.
+    It’s data collection, not a race.
+  </p>
+  <p style="margin: 0 0 16px;">
+    After accepting, join the run’s WhatsApp group:
+    <a href="{{ whatsapp_link }}" style="color: #1B87B5; text-decoration: underline;">{{ whatsapp_link }}</a>
+  </p>
+  <p style="margin: 0 0 12px; font-size: 14px; line-height: 1.6; color: #5A6270;">
+    This one-time invitation link expires in 14 days.
+  </p>
+{% endblock %}

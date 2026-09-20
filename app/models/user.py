@@ -18,13 +18,26 @@ the live RDS instance without a deliberate go-ahead.
 
 `UserSubscriptions` is a separate table, not modeled here yet.
 """
+
 from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, text
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -32,6 +45,7 @@ from app.db.mixins import TimestampMixin
 
 if TYPE_CHECKING:
     from app.models.hub import Hub
+    from app.models.notification import Notification
     from app.models.project import Project
     from app.models.run import Run, RunBooking
 
@@ -64,8 +78,12 @@ class User(TimestampMixin, Base):
     first_name: Mapped[str] = mapped_column(String(100), nullable=False)
     last_name: Mapped[str] = mapped_column(String(100), nullable=False)
     email: Mapped[str] = mapped_column(String(255), nullable=False)
-    sex: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'unknown'::text"))
-    work_sector: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'unspecified'::text"))
+    sex: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'unknown'::text")
+    )
+    work_sector: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'unspecified'::text")
+    )
 
     # Filled in via a later "complete your profile" endpoint, not at
     # registration — genuinely empty (NULL) until then, not defaulted.
@@ -99,8 +117,12 @@ class User(TimestampMixin, Base):
     # Google's stable per-account id ("sub" claim). Null for password-only users.
     google_sub: Mapped[Optional[str]] = mapped_column(String(255))
 
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
-    is_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    is_verified: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
     # --- Role (NEW — not yet on the live table, see module docstring) ---
@@ -110,7 +132,13 @@ class User(TimestampMixin, Base):
     # a Postgres ENUM TYPE, so adding a role later is a plain column change,
     # not an ALTER TYPE.
     role: Mapped[Role] = mapped_column(
-        Enum(Role, values_callable=lambda cls: [m.value for m in cls], native_enum=False, length=20, name="user_role"),
+        Enum(
+            Role,
+            values_callable=lambda cls: [m.value for m in cls],
+            native_enum=False,
+            length=20,
+            name="user_role",
+        ),
         nullable=False,
         server_default=Role.RUNNER.value,
     )
@@ -118,9 +146,15 @@ class User(TimestampMixin, Base):
     # Independent field-capability flags — e.g. a run_leader can also be a
     # runner and a run_tracker at the same time; these aren't mutually
     # exclusive with each other or with `role`.
-    runner: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
-    run_tracker: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
-    run_leader: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    runner: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    run_tracker: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    run_leader: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
 
     hub: Mapped[Optional[Hub]] = relationship(
         back_populates="members",
@@ -136,6 +170,10 @@ class User(TimestampMixin, Base):
         foreign_keys="Run.organiser_id",
     )
     created_projects: Mapped[list[Project]] = relationship(back_populates="created_by")
+    notifications: Mapped[list[Notification]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
 
     # created_at / updated_at come from TimestampMixin.
 
