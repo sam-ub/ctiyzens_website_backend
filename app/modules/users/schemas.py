@@ -1,7 +1,7 @@
 """
 Pydantic schemas for the users module.
 """
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class UserListItem(BaseModel):
@@ -17,6 +17,10 @@ class UserListItem(BaseModel):
     runner: bool
     run_tracker: bool
     run_leader: bool
+
+
+class AssignHubRequest(BaseModel):
+    hub_id: int = Field(gt=0)
 
 
 class PeopleSummaryOut(BaseModel):

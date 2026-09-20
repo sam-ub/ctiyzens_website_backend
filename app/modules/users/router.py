@@ -2,14 +2,23 @@
 Users module router.
 
 Endpoints:
+- GET /users
+- GET /users/summary
+- PATCH /users/me
 - GET /users/me/stats
 """
 from fastapi import APIRouter, Query
 
 from app.core.deps import CurrentUser, DbSession
 from app.models.user import Role
+from app.modules.auth.schemas import UserOut
 from app.modules.users import service
-from app.modules.users.schemas import PeopleSummaryOut, UserListItem, UserStatsOut
+from app.modules.users.schemas import (
+    AssignHubRequest,
+    PeopleSummaryOut,
+    UserListItem,
+    UserStatsOut,
+)
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -46,6 +55,15 @@ async def people_summary(
         current_user,
         hub_id=hub_id,
     )
+
+
+@router.patch("/me", response_model=UserOut)
+async def assign_own_hub(
+    data: AssignHubRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    return await service.assign_own_hub(db, current_user, data.hub_id)
 
 
 @router.get("/me/stats", response_model=UserStatsOut)

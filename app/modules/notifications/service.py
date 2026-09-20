@@ -1,6 +1,7 @@
 """Notification persistence, recipient selection, email, and live fanout."""
 
 import logging
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from fastapi import BackgroundTasks
@@ -95,6 +96,33 @@ async def users_with_roles(
     return list((await db.scalars(query)).all())
 
 
+def email_addresses_for(
+    users: Sequence[User],
+    *,
+    extra: Sequence[str] = (),
+    exclude_user_id: int | None = None,
+) -> list[str]:
+    """Deduped email list: active users first, then extra addresses."""
+    seen: set[str] = set()
+    addresses: list[str] = []
+    for user in users:
+        if user.id == exclude_user_id or not user.is_active:
+            continue
+        key = user.email.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        addresses.append(user.email)
+    for raw in extra:
+        address = raw.strip()
+        key = address.casefold()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        addresses.append(address)
+    return addresses
+
+
 async def deliver(
     db: AsyncSession,
     users: list[User],
@@ -106,52 +134,64 @@ async def deliver(
     background_tasks: BackgroundTasks | None,
     exclude_user_id: int | None = None,
     queue_email: bool = True,
+    email_users: Sequence[User] | None = None,
+    extra_email_addresses: Sequence[str] | None = None,
 ) -> None:
     """Persist one row per recipient, then fan out and queue Resend email.
 
     This is intentionally called after the domain transaction commits. A
     notification failure is logged and does not make a completed run/device
     action appear to have failed.
+
+    In-app notifications always go to ``users``. Email defaults to the same
+    set; pass ``email_users`` / ``extra_email_addresses`` to send mail to a
+    different inbox list without changing the in-app audience.
     """
     recipients = {
         user.id: user for user in users if user.id != exclude_user_id and user.is_active
     }
-    if not recipients:
-        return
-    notifications = [
-        Notification(
-            user_id=user.id,
-            type=notification_type,
-            title=title,
-            body=body,
-            href=href,
-        )
-        for user in recipients.values()
-    ]
-    try:
-        db.add_all(notifications)
-        await db.commit()
-        for notification in notifications:
-            await db.refresh(notification)
-    except Exception:
-        await db.rollback()
-        logger.exception("Could not persist %s notifications", notification_type)
-        return
-
-    for notification in notifications:
-        await connections.publish(
-            notification.user_id,
-            {
-                "event": "notification",
-                "notification": _out(notification).model_dump(mode="json"),
-            },
-        )
-        user = recipients[notification.user_id]
-        if background_tasks is not None and queue_email:
-            background_tasks.add_task(
-                send_email,
-                user.email,
-                title,
-                body,
-                action_url=href,
+    if recipients:
+        notifications = [
+            Notification(
+                user_id=user.id,
+                type=notification_type,
+                title=title,
+                body=body,
+                href=href,
             )
+            for user in recipients.values()
+        ]
+        try:
+            db.add_all(notifications)
+            await db.commit()
+            for notification in notifications:
+                await db.refresh(notification)
+        except Exception:
+            await db.rollback()
+            logger.exception("Could not persist %s notifications", notification_type)
+            return
+
+        for notification in notifications:
+            await connections.publish(
+                notification.user_id,
+                {
+                    "event": "notification",
+                    "notification": _out(notification).model_dump(mode="json"),
+                },
+            )
+
+    if background_tasks is None or not queue_email:
+        return
+    mail_users = email_users if email_users is not None else list(recipients.values())
+    for address in email_addresses_for(
+        mail_users,
+        extra=extra_email_addresses or (),
+        exclude_user_id=exclude_user_id,
+    ):
+        background_tasks.add_task(
+            send_email,
+            address,
+            title,
+            body,
+            action_url=href,
+        )

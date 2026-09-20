@@ -1,4 +1,7 @@
 from app.core import security
+from app.core.config import Settings
+from app.models.user import Role
+from app.modules.notifications import service as notification_service
 from app.modules.notifications.schemas import NotificationOut
 from app.tasks import email
 
@@ -147,3 +150,52 @@ def test_join_confirmation_email_contains_whatsapp_and_slug_link(monkeypatch) ->
     payload = client.calls[0][1]["json"]
     assert "https://chat.whatsapp.com/group-code" in payload["html"]
     assert "https://cityzens.urbanbetter.science/run/clean-air-run" in payload["text"]
+
+
+class _MailUser:
+    def __init__(self, user_id: int, email: str, *, is_active: bool = True) -> None:
+        self.id = user_id
+        self.email = email
+        self.is_active = is_active
+        self.role = Role.HUB_COORDINATOR
+
+
+def test_run_submitted_email_goes_to_hub_coordinators_and_env_inboxes() -> None:
+    coordinator = _MailUser(1, "lagos.coord@example.com")
+    other_coordinator = _MailUser(2, "Waziri@urbanbetter.science")
+    inactive = _MailUser(3, "old.coord@example.com", is_active=False)
+    creator = _MailUser(4, "leader@example.com")
+
+    addresses = notification_service.email_addresses_for(
+        [coordinator, other_coordinator, inactive, creator],
+        extra=[
+            "waziri@urbanbetter.science",
+            "coordinator@urbanbetter.science",
+        ],
+        exclude_user_id=creator.id,
+    )
+
+    assert addresses == [
+        "lagos.coord@example.com",
+        "Waziri@urbanbetter.science",
+        "coordinator@urbanbetter.science",
+    ]
+
+
+def test_supervisor_to_receive_email_parses_comma_separated_list() -> None:
+    parsed = Settings.model_validate(
+        {
+            "POSTGRES_HOST": "127.0.0.1",
+            "POSTGRES_USER": "postgres",
+            "POSTGRES_PASSWORD": "secret",
+            "POSTGRES_DB": "ub",
+            "SUPERVISOR_TO_RECEIVE_EMAIL": (
+                "waziri@urbanbetter.science, coordinator@urbanbetter.science"
+            ),
+        }
+    )
+
+    assert parsed.supervisor_to_receive_email_list == [
+        "waziri@urbanbetter.science",
+        "coordinator@urbanbetter.science",
+    ]

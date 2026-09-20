@@ -17,6 +17,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.exceptions import (
     ConflictError,
     NotFoundError,
@@ -423,6 +424,8 @@ async def create_run(
             href="/dashboard/approvals",
             background_tasks=background_tasks,
             exclude_user_id=user.id,
+            email_users=coordinators,
+            extra_email_addresses=settings.supervisor_to_receive_email_list,
         )
     return _run_out(
         run,
