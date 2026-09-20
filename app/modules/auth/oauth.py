@@ -2,7 +2,7 @@
 
 import datetime
 import json
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 from fastapi import HTTPException, status
@@ -39,6 +39,19 @@ def _safe_next(value: str | None) -> str:
     if not value or not value.startswith("/") or value.startswith("//") or "\\" in value:
         return "/dashboard"
     return value
+
+
+_NETWORK_ROLES_WITHOUT_HUB = {Role.ADMIN, Role.HUB_SUPERVISOR}
+
+
+def _post_login_path(user: User, next_path: str) -> str:
+    """Send hub-less members to choose a hub before the rest of the app."""
+    destination = _safe_next(next_path)
+    if user.hub_id is not None or user.role in _NETWORK_ROLES_WITHOUT_HUB:
+        return destination
+    if destination in {"/choose-hub", "/dashboard"}:
+        return "/choose-hub"
+    return f"/choose-hub?next={quote(destination, safe='/')}"
 
 
 def _state_token(next_path: str) -> str:
@@ -157,7 +170,7 @@ async def _find_or_create_user(db: AsyncSession, profile: dict) -> User:
 
 def _session_redirect(user: User, next_path: str) -> RedirectResponse:
     login = service.issue_login_response(user)
-    target = f"{settings.FRONTEND_URL.rstrip('/')}{next_path}"
+    target = f"{settings.FRONTEND_URL.rstrip('/')}{_post_login_path(user, next_path)}"
     response = RedirectResponse(target, status_code=status.HTTP_303_SEE_OTHER)
     secure = settings.FRONTEND_URL.startswith("https://")
     cookie_options = {

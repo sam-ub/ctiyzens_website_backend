@@ -93,6 +93,12 @@ class Settings(BaseSettings):
     EMAIL_LOGO_URL: str = ""
     FRONTEND_URL: str = "https://cityzens.urbanbetter.science"
     WEBSOCKET_PUBLIC_URL: str = ""
+    # Comma-separated extra inboxes for run-submitted emails (in addition to
+    # that hub's coordinators). In-app notifications still go to supervisors
+    # and admins; these addresses only receive email.
+    SUPERVISOR_TO_RECEIVE_EMAIL: str = (
+        "waziri@urbanbetter.science,coordinator@urbanbetter.science"
+    )
 
     # --- Spotteron (mobile app activity import) ---
     # Client secret used to mint a short-lived OAuth Bearer token.
@@ -108,6 +114,14 @@ class Settings(BaseSettings):
     def cors_origins_list(self) -> list[str]:
         return [
             origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()
+        ]
+
+    @property
+    def supervisor_to_receive_email_list(self) -> list[str]:
+        return [
+            email.strip()
+            for email in self.SUPERVISOR_TO_RECEIVE_EMAIL.split(",")
+            if email.strip()
         ]
 
     @property

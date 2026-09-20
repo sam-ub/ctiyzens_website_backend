@@ -3,8 +3,9 @@ Business logic for the users module.
 """
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import PermissionDeniedError
+from app.core.exceptions import NotFoundError, PermissionDeniedError
 from app.models.user import Role, User
+from app.modules.auth.schemas import UserOut
 from app.modules.users import repository
 from app.modules.users.schemas import (
     HubOverviewStats,
@@ -125,3 +126,17 @@ async def get_me_stats(db: AsyncSession, user: User) -> UserStatsOut:
         hub=hub,
         network=network,
     )
+
+
+async def assign_own_hub(db: AsyncSession, user: User, hub_id: int) -> UserOut:
+    hub = await repository.get_published_hub(db, hub_id)
+    if hub is None:
+        raise NotFoundError("That hub is not available.")
+    user.hub_id = hub.id
+    try:
+        await db.commit()
+        await db.refresh(user)
+    except Exception:
+        await db.rollback()
+        raise
+    return UserOut.model_validate(user)

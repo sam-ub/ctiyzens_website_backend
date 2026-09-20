@@ -13,6 +13,7 @@ from app.models.user import Role, User
 
 PUBLISHED_STATUSES = ("publish", "published", "approved")
 PENDING_STATUSES = ("pending", "draft", "changes")
+PUBLISHED_HUB_STATUSES = ("publish", "published", "approved")
 
 
 async def sum_km_collected(db: AsyncSession, user_id: int) -> float:
@@ -130,3 +131,13 @@ async def list_users(
         .limit(limit)
     )
     return list(result.scalars().all())
+
+
+async def get_published_hub(db: AsyncSession, hub_id: int) -> Hub | None:
+    result = await db.execute(
+        select(Hub).where(
+            Hub.id == hub_id,
+            Hub.cct_status.in_(PUBLISHED_HUB_STATUSES),
+        )
+    )
+    return result.scalar_one_or_none()

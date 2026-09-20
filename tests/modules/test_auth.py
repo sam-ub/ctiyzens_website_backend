@@ -76,3 +76,19 @@ def test_google_oauth_state_preserves_only_local_return_paths() -> None:
     assert oauth._state_next(state) == "/run/clean-air-run"
     assert oauth._safe_next("//attacker.example") == "/dashboard"
     assert oauth._safe_next(r"\attacker.example") == "/dashboard"
+
+
+def test_google_login_sends_hubless_members_to_choose_hub() -> None:
+    class Actor:
+        def __init__(self, hub_id, role):
+            self.hub_id = hub_id
+            self.role = role
+
+    assert oauth._post_login_path(Actor(3, Role.RUNNER), "/run/clean-air") == "/run/clean-air"
+    assert oauth._post_login_path(Actor(None, Role.ADMIN), "/dashboard") == "/dashboard"
+    assert oauth._post_login_path(Actor(None, Role.HUB_SUPERVISOR), "/dashboard") == "/dashboard"
+    assert oauth._post_login_path(Actor(None, Role.RUNNER), "/dashboard") == "/choose-hub"
+    assert (
+        oauth._post_login_path(Actor(None, Role.RUNNER), "/run/clean-air")
+        == "/choose-hub?next=/run/clean-air"
+    )
