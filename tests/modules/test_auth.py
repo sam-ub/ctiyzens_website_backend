@@ -1,4 +1,6 @@
+import json
 from unittest.mock import AsyncMock
+from urllib.parse import unquote
 
 import pytest
 
@@ -92,3 +94,38 @@ def test_google_login_sends_hubless_members_to_choose_hub() -> None:
         oauth._post_login_path(Actor(None, Role.RUNNER), "/run/clean-air")
         == "/choose-hub?next=/run/clean-air"
     )
+
+
+def test_google_session_user_cookie_survives_cookie_encoding(monkeypatch) -> None:
+    class Actor:
+        id = 12
+        first_name = "Ada"
+        last_name = "Lovelace"
+        email = "ada@example.com"
+        role = Role.RUNNER
+        hub_id = 3
+        whatsapp_number = None
+        runner = True
+        run_tracker = False
+        run_leader = False
+        is_active = True
+        is_verified = True
+
+    monkeypatch.setattr(
+        oauth.service,
+        "issue_login_response",
+        lambda _user: type("Login", (), {"access_token": "a.b.c", "refresh_token": "d.e.f"})(),
+    )
+
+    response = oauth._session_redirect(Actor(), "/dashboard")
+    cookies = [
+        value.decode()
+        for key, value in response.raw_headers
+        if key == b"set-cookie"
+    ]
+    user_cookie = next(c for c in cookies if c.startswith("cityzens-user="))
+    raw_value = user_cookie.split(";", 1)[0].removeprefix("cityzens-user=")
+
+    # No quoted/escaped form: the frontend only runs decodeURIComponent.
+    assert '"' not in raw_value
+    assert json.loads(unquote(raw_value))["email"] == "ada@example.com"

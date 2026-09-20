@@ -191,9 +191,14 @@ def _session_redirect(user: User, next_path: str) -> RedirectResponse:
         max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
         **cookie_options,
     )
+    # Percent-encoded, not raw JSON: http.cookies would otherwise wrap the
+    # value in double quotes and escape "," as \054, and the frontend reads
+    # this cookie with decodeURIComponent (the same encoding its own login
+    # action writes), so raw JSON comes back unparseable and the session
+    # silently looks empty.
     response.set_cookie(
         "cityzens-user",
-        json.dumps(UserOut.model_validate(user).model_dump()),
+        quote(json.dumps(UserOut.model_validate(user).model_dump()), safe=""),
         max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
         **cookie_options,
     )
