@@ -9,7 +9,9 @@ sending it, so the forgot-password flow is still testable without a real
 mail server.
 """
 
+import base64
 import logging
+from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -117,6 +119,7 @@ def send_email(
     action_url: str | None = None,
     action_label: str = "View in Cityzens",
     template: str = "message.html",
+    attachments: Sequence[tuple[str, bytes]] | None = None,
     **template_context: object,
 ) -> None:
     context = {
@@ -131,12 +134,32 @@ def send_email(
     html = _render(template, **context)
     if not settings.RESEND_API_KEY:
         logger.info(
-            "Resend not configured — would send email to %s:\nSubject: %s\n%s",
+            "Resend not configured — would send email to %s:\nSubject: %s\n%s%s",
             to,
             subject,
             body,
+            (
+                f"\nAttachments: {', '.join(name for name, _ in attachments)}"
+                if attachments
+                else ""
+            ),
         )
         return
+    payload: dict[str, object] = {
+        "from": _from_header(),
+        "to": [to],
+        "subject": subject,
+        "text": body,
+        "html": html,
+    }
+    if attachments:
+        payload["attachments"] = [
+            {
+                "filename": name,
+                "content": base64.b64encode(content).decode("ascii"),
+            }
+            for name, content in attachments
+        ]
     try:
         with _resend_client() as client:
             response = client.post(
@@ -145,13 +168,7 @@ def send_email(
                     "Authorization": f"Bearer {settings.RESEND_API_KEY}",
                     "Content-Type": "application/json",
                 },
-                json={
-                    "from": _from_header(),
-                    "to": [to],
-                    "subject": subject,
-                    "text": body,
-                    "html": html,
-                },
+                json=payload,
             )
             response.raise_for_status()
     except httpx.HTTPError:
@@ -192,6 +209,37 @@ def send_welcome_email(to: str, first_name: str) -> None:
         template="welcome.html",
         first_name=name,
         preheader="Your Cityzens account is ready.",
+    )
+
+
+def send_training_certificate_email(
+    to: str,
+    first_name: str,
+    credential: str,
+    track_id: str,
+    certificate_pdf: bytes,
+    filename: str,
+) -> None:
+    """Completion mail with the certificate PDF attached."""
+    name = first_name.strip() or "there"
+    track_url = f"/dashboard/training/{track_id}"
+    send_email(
+        to=to,
+        subject=f"Your {credential} certificate",
+        body=(
+            f"Hi {name},\n\n"
+            f"You've completed the {credential} training track. Your certificate "
+            "of completion is attached to this email, and you can download it "
+            "again any time from the training portal.\n\n"
+            f"{settings.FRONTEND_URL.rstrip('/')}{track_url}"
+        ),
+        action_url=track_url,
+        action_label="Download certificate",
+        template="certificate.html",
+        attachments=[(filename, certificate_pdf)],
+        first_name=name,
+        credential=credential,
+        preheader=f"Your {credential} certificate is attached.",
     )
 
 

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{%- set sans = "Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" -%}
+{%- set serif = "'Source Serif 4', Georgia, 'Times New Roman', serif" -%}
+{%- set eyebrow = "Track complete" -%}
+{%- set tagline = "Trained, certified, and ready for the street." -%}
+
+{% block hero %}You’re a certified {{ credential }}.{% endblock %}
+
+{% block content %}
+  <p style="margin: 0 0 16px;">Hi {{ first_name }},</p>
+  <p style="margin: 0 0 28px;">
+    You’ve finished every lesson and passed every knowledge check in the
+    <strong style="color: #000000;">{{ credential }}</strong> training track.
+    Your certificate of completion is attached to this email as a PDF.
+  </p>
+
+  <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin: 0 0 8px;">
+    <tr>
+      <td style="background-color: #F3F5FC; border-left: 4px solid #25A9E0; border-radius: 0 8px 8px 0; padding: 18px 22px;">
+        <p style="margin: 0 0 4px; font-family: {{ sans }}; font-size: 11px; line-height: 1.2; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase; color: #000000;">
+          Attached
+        </p>
+        <p style="margin: 0; font-family: {{ sans }}; font-size: 15px; line-height: 1.55; color: #252525;">
+          Cityzens Academy — {{ credential }} certificate of completion (PDF).
+          You can download it again any time from the training portal.
+        </p>
+      </td>
+    </tr>
+  </table>
+{% endblock %}
+
+{% block after_action %}
+  <tr>
+    <td class="px" style="padding: 28px 40px 0; font-family: {{ sans }}; font-size: 16px; line-height: 1.6; color: #252525;">
+      Congratulations,<br>
+      <span style="font-family: {{ serif }}; font-size: 18px; font-style: italic; color: #000000;">The Cityzens Academy team</span>
+    </td>
+  </tr>
+{% endblock %}

@@ -80,6 +80,16 @@ class RunCreate(RunWriteBase):
     pass
 
 
+class GoogleRouteImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    url: HttpUrl
+
+
+class GoogleRouteImportOut(BaseModel):
+    route: dict[str, Any]
+
+
 class RunUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 

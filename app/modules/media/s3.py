@@ -17,10 +17,13 @@ from botocore.exceptions import BotoCoreError, ClientError
 from app.core.config import settings
 from app.modules.media.schemas import (
     MAX_DEVICE_REPORT_IMAGE_BYTES,
+    MAX_FEEDBACK_IMAGE_BYTES,
     MAX_PROJECT_IMAGE_BYTES,
     MAX_RUN_IMAGE_BYTES,
     DeviceReportImageUploadRequest,
     DeviceReportImageUploadResponse,
+    FeedbackImageUploadRequest,
+    FeedbackImageUploadResponse,
     PresignUploadRequest,
     PresignUploadResponse,
     ProjectImageUploadResponse,
@@ -334,3 +337,62 @@ def generate_device_report_image_download(object_key: str) -> str:
         )
     except (BotoCoreError, ClientError, ValueError) as exc:
         raise S3PresignError("Could not prepare the S3 download.") from exc
+
+
+def build_feedback_image_key(data: FeedbackImageUploadRequest) -> str:
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    title = _slug(data.title, "feedback")
+    filename = _safe_filename(data.file_name, data.content_type)
+    return f"{root}/feedback/{title}/{uuid4().hex}-{filename}"
+
+
+def validate_feedback_image_key(object_key: str) -> str:
+    normalized = object_key.replace("\\", "/").lstrip("/")
+    parts = PurePosixPath(normalized).parts
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    if (
+        not normalized.startswith(f"{root}/feedback/")
+        or ".." in parts
+        or len(parts) < 4
+    ):
+        raise ValueError("Invalid feedback image key.")
+    return normalized
+
+
+def store_feedback_image(
+    data: FeedbackImageUploadRequest,
+    content: bytes,
+) -> FeedbackImageUploadResponse:
+    if not content or len(content) > MAX_FEEDBACK_IMAGE_BYTES:
+        raise ValueError("Image must be between 1 byte and 10 MB.")
+    object_key = build_feedback_image_key(data)
+    try:
+        get_s3_client().put_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Body=content,
+            ContentType=data.content_type,
+            CacheControl="public, max-age=31536000, immutable",
+        )
+    except (BotoCoreError, ClientError) as exc:
+        raise S3UploadError("Could not store the S3 object.") from exc
+    return FeedbackImageUploadResponse(
+        object_key=object_key,
+        file_url=_object_url(object_key),
+    )
+
+
+def generate_feedback_image_download(object_key: str) -> str:
+    validated_key = validate_feedback_image_key(object_key)
+    try:
+        return get_s3_client().generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": settings.S3_BUCKET_NAME,
+                "Key": validated_key,
+                "ResponseContentDisposition": "inline",
+            },
+            ExpiresIn=DOWNLOAD_EXPIRES_SECONDS,
+        )
+    except (BotoCoreError, ClientError, ValueError) as exc:
+        raise S3PresignError("Could not prepare the feedback image.") from exc

@@ -45,7 +45,16 @@ from app.db.base import Base
 
 # import all model modules here so their tables register on Base.metadata
 # before autogenerate compares against them.
-from app.models import aircast, hub, project, run, spotteron, user  # noqa: F401
+from app.models import (  # noqa: F401
+    aircast,
+    feedback,
+    hub,
+    project,
+    run,
+    spotteron,
+    training,
+    user,
+)
 
 config = context.config
 if config.config_file_name is not None:
