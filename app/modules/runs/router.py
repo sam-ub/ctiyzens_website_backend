@@ -15,18 +15,33 @@ Insight brief (authenticated brief authors):
 import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Query,
+    Response,
+    status,
+)
 
 from app.core.deps import CurrentUser, DbSession, OptionalCurrentUser, require_role
 from app.models.user import User
 from app.modules.rbac.permissions import BRIEF_GENERATOR_ROLES
 from app.modules.runs import service
+from app.modules.runs.google_route_import import (
+    RouteImportError,
+    RouteRoutingError,
+    import_google_route,
+)
 from app.modules.runs.schemas import (
     AssignableSensorOut,
     BookingOut,
     BriefDraftOut,
     BriefFactsOut,
     BriefNarrative,
+    GoogleRouteImportOut,
+    GoogleRouteImportRequest,
     InvitationAcceptRequest,
     InvitationCreated,
     InvitationDetails,
@@ -45,6 +60,7 @@ from app.modules.runs.schemas import (
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 BriefAuthor = Annotated[User, Depends(require_role(*BRIEF_GENERATOR_ROLES))]
+RunCreator = Annotated[User, Depends(require_role(*service.RUN_CREATOR_ROLES))]
 
 
 @router.get("", response_model=list[RunOut])
@@ -108,6 +124,20 @@ async def list_assignable_sensors(
         current_user,
         hub_id=hub_id,
     )
+
+
+@router.post("/import-google-route", response_model=GoogleRouteImportOut)
+async def import_route_from_google_maps(
+    data: GoogleRouteImportRequest,
+    _current_user: RunCreator,
+):
+    try:
+        route = await import_google_route(str(data.url))
+    except RouteImportError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    except RouteRoutingError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+    return GoogleRouteImportOut(route=route)
 
 
 @router.get("/by-slug/{slug}", response_model=RunOut)

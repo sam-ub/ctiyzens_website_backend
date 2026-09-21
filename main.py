@@ -20,16 +20,26 @@ from app.db.session import engine
 
 # Imported for their side effect of registering tables on Base.metadata —
 # create_all() below only sees models that have actually been imported.
-from app.models import aircast, hub, project, run, user  # noqa: F401
+from app.models import (  # noqa: F401
+    aircast,
+    feedback,
+    hub,
+    project,
+    run,
+    training,
+    user,
+)
 from app.modules.ai_assistant.router import router as ai_assistant_router
 from app.modules.auth import router as auth_router
 from app.modules.comms.router import router as comms_router
 from app.modules.devices.router import router as devices_router
+from app.modules.feedback.router import router as feedback_router
 from app.modules.hubs.router import router as hubs_router
 from app.modules.media.router import router as media_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.projects.router import router as projects_router
 from app.modules.runs.router import router as runs_router
+from app.modules.training.router import router as training_router
 from app.modules.users.router import router as users_router
 
 
@@ -65,10 +75,12 @@ app.include_router(hubs_router)
 app.include_router(runs_router)
 app.include_router(comms_router)
 app.include_router(devices_router)
+app.include_router(feedback_router)
 app.include_router(media_router)
 app.include_router(notifications_router)
 app.include_router(projects_router)
 app.include_router(ai_assistant_router)
+app.include_router(training_router)
 
 
 @app.get("/health", tags=["health"])

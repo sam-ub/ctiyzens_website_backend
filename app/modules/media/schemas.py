@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 MAX_PROJECT_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_RUN_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_DEVICE_REPORT_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_FEEDBACK_IMAGE_BYTES = 10 * 1024 * 1024
 
 ProjectImageContentType = Literal[
     "image/jpeg",
@@ -65,5 +66,19 @@ class DeviceReportImageUploadRequest(BaseModel):
 
 
 class DeviceReportImageUploadResponse(BaseModel):
+    object_key: str
+    file_url: str
+
+
+class FeedbackImageUploadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    file_name: str = Field(min_length=1, max_length=255)
+    content_type: ProjectImageContentType
+    size_bytes: int = Field(ge=1, le=MAX_FEEDBACK_IMAGE_BYTES)
+    title: str = Field(min_length=1, max_length=255)
+
+
+class FeedbackImageUploadResponse(BaseModel):
     object_key: str
     file_url: str

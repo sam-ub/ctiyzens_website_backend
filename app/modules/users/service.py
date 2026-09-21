@@ -121,7 +121,7 @@ async def get_me_stats(db: AsyncSession, user: User) -> UserStatsOut:
         km_collected=round(km_collected, 1),
         points_collected=DEFAULT_POINTS_COLLECTED,
         runs_joined=runs_joined,
-        training_completed=None,
+        training_completed=await repository.count_training_completed(db, user.id),
         leadership=leadership,
         hub=hub,
         network=network,

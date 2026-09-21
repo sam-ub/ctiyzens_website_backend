@@ -105,6 +105,14 @@ class Settings(BaseSettings):
     SPOTTERON_TOKEN: str = ""
     SPOTTERON_CLIENT_ID: str = "topic_67_api"
 
+    # --- Pedestrian routing ---
+    # OSRM-compatible endpoint used after extracting stops from a Google Maps
+    # directions link. The default is a public OpenStreetMap walking router;
+    # production can point this at a self-hosted OSRM instance.
+    ROUTING_API_URL: str = (
+        "https://routing.openstreetmap.de/routed-foot/route/v1/driving"
+    )
+
     # --- CORS ---
     # Comma-separated list of allowed origins, e.g.
     # "https://your-app.vercel.app,https://your-app-git-main-you.vercel.app"

@@ -6,6 +6,7 @@ from app.models.aircast import (
     DeviceCondition,
     DeviceReportStatus,
 )
+from app.models.feedback import Feedback
 from app.models.hub import Hub
 from app.models.notification import Notification
 from app.models.project import (
@@ -18,6 +19,7 @@ from app.models.project import (
 )
 from app.models.run import Run, RunBooking, RunInvitation, RunSensorAssignment
 from app.models.spotteron import SpotteronApi
+from app.models.training import TrainingProgress
 from app.models.user import Role, User
 
 __all__ = [
@@ -27,6 +29,7 @@ __all__ = [
     "AircastSessionMeasurement",
     "DeviceCondition",
     "DeviceReportStatus",
+    "Feedback",
     "Hub",
     "Notification",
     "Project",
@@ -41,5 +44,6 @@ __all__ = [
     "RunInvitation",
     "RunSensorAssignment",
     "SpotteronApi",
+    "TrainingProgress",
     "User",
 ]

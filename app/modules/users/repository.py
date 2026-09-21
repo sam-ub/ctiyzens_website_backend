@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.hub import Hub
 from app.models.run import Run, RunBooking
+from app.models.training import TrainingProgress
 from app.models.user import Role, User
 
 PUBLISHED_STATUSES = ("publish", "published", "approved")
@@ -31,6 +32,16 @@ async def count_runs_joined(db: AsyncSession, user_id: int) -> int:
         select(func.count(func.distinct(RunBooking.run_id))).where(
             RunBooking.runner_id == user_id,
             RunBooking.run_id.is_not(None),
+        )
+    )
+    return int(result.scalar_one())
+
+
+async def count_training_completed(db: AsyncSession, user_id: int) -> int:
+    result = await db.execute(
+        select(func.count(TrainingProgress.id)).where(
+            TrainingProgress.user_id == user_id,
+            TrainingProgress.completed_at.is_not(None),
         )
     )
     return int(result.scalar_one())

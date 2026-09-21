@@ -19,6 +19,7 @@ dependencies = [
     "authlib>=1.3",          # Google OAuth
     "httpx>=0.27",
     "python-pptx>=1.0",
+    "reportlab>=4.2",       # training certificate PDFs
     "boto3>=1.34",           # S3
     "python-multipart>=0.0.9",
     "jinja2>=3.1",
