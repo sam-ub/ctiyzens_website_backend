@@ -20,6 +20,7 @@ from app.modules.media.schemas import (
     MAX_FEEDBACK_IMAGE_BYTES,
     MAX_PROJECT_IMAGE_BYTES,
     MAX_RUN_IMAGE_BYTES,
+    MAX_STORY_IMAGE_BYTES,
     DeviceReportImageUploadRequest,
     DeviceReportImageUploadResponse,
     FeedbackImageUploadRequest,
@@ -29,6 +30,8 @@ from app.modules.media.schemas import (
     ProjectImageUploadResponse,
     RunImageUploadRequest,
     RunImageUploadResponse,
+    StoryImageUploadRequest,
+    StoryImageUploadResponse,
 )
 
 UPLOAD_EXPIRES_SECONDS = 15 * 60
@@ -396,3 +399,80 @@ def generate_feedback_image_download(object_key: str) -> str:
         )
     except (BotoCoreError, ClientError, ValueError) as exc:
         raise S3PresignError("Could not prepare the feedback image.") from exc
+
+
+def build_story_image_key(data: StoryImageUploadRequest) -> str:
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    filename = _safe_filename(data.file_name, data.content_type)
+    return f"{root}/stories/user-{data.author_id}/{uuid4().hex}-{filename}"
+
+
+def validate_story_image_key(object_key: str, *, author_id: int | None = None) -> str:
+    normalized = object_key.replace("\\", "/").lstrip("/")
+    parts = PurePosixPath(normalized).parts
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    if (
+        len(parts) != 4
+        or parts[0] != root
+        or parts[1] != "stories"
+        or not re.fullmatch(r"user-[1-9][0-9]*", parts[2])
+        or not parts[3]
+        or ".." in parts
+    ):
+        raise ValueError("Invalid story image key.")
+    if author_id is not None and parts[2] != f"user-{author_id}":
+        raise ValueError("Story image belongs to another user.")
+    return normalized
+
+
+def _matches_image_signature(content: bytes, content_type: str) -> bool:
+    if content_type == "image/jpeg":
+        return content.startswith(b"\xff\xd8\xff")
+    if content_type == "image/png":
+        return content.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/webp":
+        return content.startswith(b"RIFF") and content[8:12] == b"WEBP"
+    if content_type == "image/avif":
+        return content[4:8] == b"ftyp" and any(
+            brand in content[8:32] for brand in (b"avif", b"avis")
+        )
+    return False
+
+
+def store_story_image(
+    data: StoryImageUploadRequest, content: bytes
+) -> StoryImageUploadResponse:
+    if (
+        not content
+        or len(content) > MAX_STORY_IMAGE_BYTES
+        or not _matches_image_signature(content, data.content_type)
+    ):
+        raise ValueError("Choose a valid image up to 10 MB.")
+    object_key = build_story_image_key(data)
+    try:
+        get_s3_client().put_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Body=content,
+            ContentType=data.content_type,
+            CacheControl="public, max-age=31536000, immutable",
+        )
+    except (BotoCoreError, ClientError) as exc:
+        raise S3UploadError("Could not store the story image.") from exc
+    return StoryImageUploadResponse(object_key=object_key, file_url=_object_url(object_key))
+
+
+def generate_story_image_download(object_key: str) -> str:
+    validated_key = validate_story_image_key(object_key)
+    try:
+        return get_s3_client().generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": settings.S3_BUCKET_NAME,
+                "Key": validated_key,
+                "ResponseContentDisposition": "inline",
+            },
+            ExpiresIn=DOWNLOAD_EXPIRES_SECONDS,
+        )
+    except (BotoCoreError, ClientError, ValueError) as exc:
+        raise S3PresignError("Could not prepare the story image.") from exc
