@@ -19,6 +19,7 @@ from app.models.project import (
 )
 from app.models.run import Run, RunBooking, RunInvitation, RunSensorAssignment
 from app.models.spotteron import SpotteronApi
+from app.models.story import Story, StoryPhoto
 from app.models.training import TrainingProgress
 from app.models.user import Role, User
 
@@ -44,6 +45,8 @@ __all__ = [
     "RunInvitation",
     "RunSensorAssignment",
     "SpotteronApi",
+    "Story",
+    "StoryPhoto",
     "TrainingProgress",
     "User",
 ]
