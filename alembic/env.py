@@ -52,6 +52,7 @@ from app.models import (  # noqa: F401
     project,
     run,
     spotteron,
+    story,
     training,
     user,
 )
