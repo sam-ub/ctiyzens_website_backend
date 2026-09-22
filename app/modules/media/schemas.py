@@ -8,6 +8,7 @@ MAX_PROJECT_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_RUN_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_DEVICE_REPORT_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_FEEDBACK_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_STORY_IMAGE_BYTES = 10 * 1024 * 1024
 
 ProjectImageContentType = Literal[
     "image/jpeg",
@@ -80,5 +81,19 @@ class FeedbackImageUploadRequest(BaseModel):
 
 
 class FeedbackImageUploadResponse(BaseModel):
+    object_key: str
+    file_url: str
+
+
+class StoryImageUploadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    file_name: str = Field(min_length=1, max_length=255)
+    content_type: ProjectImageContentType
+    size_bytes: int = Field(ge=1, le=MAX_STORY_IMAGE_BYTES)
+    author_id: int = Field(ge=1)
+
+
+class StoryImageUploadResponse(BaseModel):
     object_key: str
     file_url: str
