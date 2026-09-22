@@ -25,6 +25,7 @@ from app.modules.media.schemas import (
     MAX_FEEDBACK_IMAGE_BYTES,
     MAX_PROJECT_IMAGE_BYTES,
     MAX_RUN_IMAGE_BYTES,
+    MAX_STORY_IMAGE_BYTES,
     DeviceReportImageUploadRequest,
     DeviceReportImageUploadResponse,
     FeedbackImageUploadRequest,
@@ -34,6 +35,8 @@ from app.modules.media.schemas import (
     ProjectImageUploadResponse,
     RunImageUploadRequest,
     RunImageUploadResponse,
+    StoryImageUploadRequest,
+    StoryImageUploadResponse,
 )
 from app.modules.rbac.permissions import (
     DEVICE_STAFF_ROLES,
@@ -379,6 +382,56 @@ def get_feedback_image(object_key: str):
             status.HTTP_502_BAD_GATEWAY,
             "Media download service is unavailable.",
         ) from exc
+    return RedirectResponse(
+        download_url,
+        status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@router.post("/story-images", response_model=StoryImageUploadResponse)
+async def upload_story_image(
+    request: Request,
+    current_user: CurrentUser,
+    file: Annotated[UploadFile, File()],
+):
+    content = await file.read(MAX_STORY_IMAGE_BYTES + 1)
+    await file.close()
+    try:
+        upload = StoryImageUploadRequest(
+            file_name=file.filename or "image",
+            content_type=file.content_type or "",
+            size_bytes=len(content),
+            author_id=current_user.id,
+        )
+        stored = await run_in_threadpool(s3.store_story_image, upload, content)
+        stable_url = request.url_for("get_story_image", object_key=stored.object_key)
+        return stored.model_copy(update={"file_url": str(stable_url)})
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Choose a valid JPG, PNG, WebP or AVIF image up to 10 MB.",
+        ) from exc
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Media uploads are not configured.") from exc
+    except s3.S3UploadError as exc:
+        logger.exception("Could not store story image in S3")
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Media upload service is unavailable.") from exc
+
+
+@router.get("/story-images/{object_key:path}", name="get_story_image", response_class=RedirectResponse)
+def get_story_image(object_key: str):
+    try:
+        download_url = s3.generate_story_image_download(object_key)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Story image not found.") from exc
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Media downloads are not configured.") from exc
+    except s3.S3PresignError as exc:
+        logger.exception("Could not generate S3 story-image download URL")
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Media download service is unavailable.") from exc
     return RedirectResponse(
         download_url,
         status_code=status.HTTP_307_TEMPORARY_REDIRECT,
