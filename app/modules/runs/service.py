@@ -183,12 +183,12 @@ def _ensure_hub_scoped(user: User, hub_id: int) -> None:
 
 
 def _can_manage_run(user: User, run: Run) -> bool:
+    if run.organiser_id == user.id:
+        return True
     if user.role in {Role.ADMIN, Role.HUB_SUPERVISOR}:
         return True
     if user.role == Role.HUB_COORDINATOR:
         return user.hub_id is not None and run.hub_ref_id == user.hub_id
-    if user.role == Role.RUN_LEADER:
-        return run.organiser_id == user.id
     return False
 
 
@@ -444,10 +444,6 @@ async def update_run(
     run = await repository.get_run(db, run_id)
     if run is None:
         raise NotFoundError("Run not found.")
-    if run.cct_status not in repository.EDITABLE_STATUSES:
-        raise ConflictError(
-            "Only pending, draft, changes-requested, or rejected runs can be edited."
-        )
     if not _can_manage_run(user, run):
         raise PermissionDeniedError()
 

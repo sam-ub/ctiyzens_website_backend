@@ -23,6 +23,7 @@ from app.modules.media import s3
 from app.modules.media.schemas import (
     MAX_DEVICE_REPORT_IMAGE_BYTES,
     MAX_FEEDBACK_IMAGE_BYTES,
+    MAX_PROFILE_IMAGE_BYTES,
     MAX_PROJECT_IMAGE_BYTES,
     MAX_RUN_IMAGE_BYTES,
     DeviceReportImageUploadRequest,
@@ -31,6 +32,8 @@ from app.modules.media.schemas import (
     FeedbackImageUploadResponse,
     PresignUploadRequest,
     PresignUploadResponse,
+    ProfileImageUploadRequest,
+    ProfileImageUploadResponse,
     ProjectImageUploadResponse,
     RunImageUploadRequest,
     RunImageUploadResponse,
@@ -222,6 +225,76 @@ def get_run_image(object_key: str):
         ) from exc
     except s3.S3PresignError as exc:
         logger.exception("Could not generate S3 run-image download URL")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Media download service is unavailable.",
+        ) from exc
+    return RedirectResponse(
+        download_url,
+        status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@router.post("/profile-images", response_model=ProfileImageUploadResponse)
+async def upload_profile_image(
+    request: Request,
+    current_user: CurrentUser,
+    file: Annotated[UploadFile, File()],
+):
+    content = await file.read(MAX_PROFILE_IMAGE_BYTES + 1)
+    await file.close()
+    try:
+        upload = ProfileImageUploadRequest(
+            file_name=file.filename or "image",
+            content_type=file.content_type or "",
+            size_bytes=len(content),
+            user_id=current_user.id,
+        )
+        stored = await run_in_threadpool(s3.store_profile_image, upload, content)
+        stable_url = request.url_for(
+            "get_profile_image", object_key=stored.object_key
+        )
+        return stored.model_copy(update={"file_url": str(stable_url)})
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Choose a valid JPG, PNG, WebP or AVIF image up to 5 MB.",
+        ) from exc
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Media uploads are not configured.",
+        ) from exc
+    except s3.S3UploadError as exc:
+        logger.exception("Could not store profile image in S3")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Media upload service is unavailable.",
+        ) from exc
+
+
+@router.get(
+    "/profile-images/{object_key:path}",
+    name="get_profile_image",
+    response_class=RedirectResponse,
+)
+def get_profile_image(object_key: str):
+    try:
+        download_url = s3.generate_profile_image_download(object_key)
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Profile image not found."
+        ) from exc
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Media downloads are not configured.",
+        ) from exc
+    except s3.S3PresignError as exc:
+        logger.exception("Could not generate profile-image download URL")
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY,
             "Media download service is unavailable.",

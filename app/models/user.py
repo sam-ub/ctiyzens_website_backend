@@ -105,6 +105,7 @@ class User(TimestampMixin, Base):
     # Legacy bytea photo storage — new uploads should go through
     # app.modules.media (S3) instead; keep for reading old rows.
     profile_photo: Mapped[Optional[bytes]] = mapped_column(LargeBinary)
+    profile_photo_url: Mapped[Optional[str]] = mapped_column(String(2048))
 
     # Loose link to a WordPress user id — not a real FK in the live schema.
     user_id: Mapped[Optional[int]] = mapped_column(Integer)

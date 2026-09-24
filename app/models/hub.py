@@ -30,7 +30,9 @@ if TYPE_CHECKING:
 class Hub(Base):
     __tablename__ = "hubs"
 
-    id: Mapped[int] = mapped_column("_id", Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(
+        "_id", Integer, primary_key=True, autoincrement=True
+    )
 
     hub_name: Mapped[Optional[str]] = mapped_column(String(255))
     hub_city: Mapped[Optional[str]] = mapped_column(String(255))
@@ -40,6 +42,7 @@ class Hub(Base):
     hub_address: Mapped[Optional[str]] = mapped_column(String(255))
     hub_image: Mapped[Optional[str]] = mapped_column(String(255))
     located_at: Mapped[Optional[str]] = mapped_column(String(255))
+    hosting_organisation: Mapped[Optional[str]] = mapped_column(String(255))
     hosting_organisation_url: Mapped[Optional[str]] = mapped_column(String(255))
 
     hub_coordinator_first_name: Mapped[Optional[str]] = mapped_column(String(255))

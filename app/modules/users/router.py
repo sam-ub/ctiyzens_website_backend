@@ -15,6 +15,7 @@ from app.modules.auth.schemas import UserOut
 from app.modules.users import service
 from app.modules.users.schemas import (
     AssignHubRequest,
+    ChangeRoleRequest,
     PeopleSummaryOut,
     UserListItem,
     UserStatsOut,
@@ -58,14 +59,29 @@ async def people_summary(
 
 
 @router.patch("/me", response_model=UserOut)
-async def assign_own_hub(
+async def update_me(
     data: AssignHubRequest,
     db: DbSession,
     current_user: CurrentUser,
 ):
-    return await service.assign_own_hub(db, current_user, data.hub_id)
+    return await service.update_me(db, current_user, data)
+
+
+@router.get("/me", response_model=UserOut)
+async def get_me(current_user: CurrentUser):
+    return current_user
 
 
 @router.get("/me/stats", response_model=UserStatsOut)
 async def me_stats(db: DbSession, current_user: CurrentUser):
     return await service.get_me_stats(db, current_user)
+
+
+@router.patch("/{user_id}/role", response_model=UserListItem)
+async def change_role(
+    user_id: int,
+    data: ChangeRoleRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    return await service.change_role(db, current_user, user_id, data.role)

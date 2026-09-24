@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.modules.media.schemas import (
     MAX_DEVICE_REPORT_IMAGE_BYTES,
     MAX_FEEDBACK_IMAGE_BYTES,
+    MAX_PROFILE_IMAGE_BYTES,
     MAX_PROJECT_IMAGE_BYTES,
     MAX_RUN_IMAGE_BYTES,
     DeviceReportImageUploadRequest,
@@ -26,6 +27,8 @@ from app.modules.media.schemas import (
     FeedbackImageUploadResponse,
     PresignUploadRequest,
     PresignUploadResponse,
+    ProfileImageUploadRequest,
+    ProfileImageUploadResponse,
     ProjectImageUploadResponse,
     RunImageUploadRequest,
     RunImageUploadResponse,
@@ -250,6 +253,60 @@ def store_run_image(
         object_key=object_key,
         file_url=_object_url(object_key),
     )
+
+
+def build_profile_image_key(data: ProfileImageUploadRequest) -> str:
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    filename = _safe_filename(data.file_name, data.content_type)
+    return f"{root}/profiles/{data.user_id}/{uuid4().hex}-{filename}"
+
+
+def validate_profile_image_key(object_key: str) -> str:
+    normalized = object_key.replace("\\", "/").lstrip("/")
+    parts = PurePosixPath(normalized).parts
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    if (
+        not normalized.startswith(f"{root}/profiles/")
+        or ".." in parts
+        or len(parts) < 4
+    ):
+        raise ValueError("Invalid profile image key.")
+    return normalized
+
+
+def store_profile_image(
+    data: ProfileImageUploadRequest,
+    content: bytes,
+) -> ProfileImageUploadResponse:
+    if not content or len(content) > MAX_PROFILE_IMAGE_BYTES:
+        raise ValueError("Image must be between 1 byte and 5 MB.")
+    object_key = build_profile_image_key(data)
+    try:
+        get_s3_client().put_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Body=content,
+            ContentType=data.content_type,
+            CacheControl="public, max-age=31536000, immutable",
+        )
+    except (BotoCoreError, ClientError) as exc:
+        raise S3UploadError("Could not store the S3 object.") from exc
+    return ProfileImageUploadResponse(
+        object_key=object_key,
+        file_url=_object_url(object_key),
+    )
+
+
+def generate_profile_image_download(object_key: str) -> str:
+    validated_key = validate_profile_image_key(object_key)
+    try:
+        return get_s3_client().generate_presigned_url(
+            "get_object",
+            Params={"Bucket": settings.S3_BUCKET_NAME, "Key": validated_key},
+            ExpiresIn=DOWNLOAD_EXPIRES_SECONDS,
+        )
+    except (BotoCoreError, ClientError, ValueError) as exc:
+        raise S3PresignError("Could not prepare the S3 download.") from exc
 
 
 def fetch_run_image(object_key: str) -> bytes:

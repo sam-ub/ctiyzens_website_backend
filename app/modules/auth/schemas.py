@@ -33,6 +33,10 @@ class UserOut(BaseModel):
     role: str
     hub_id: int | None
     whatsapp_number: str | None
+    sex: str = "unknown"
+    user_location_country: str | None = None
+    short_bio: str | None = None
+    profile_photo_url: str | None = None
     runner: bool
     run_tracker: bool
     run_leader: bool

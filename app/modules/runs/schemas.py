@@ -196,7 +196,7 @@ class RunFilters(BaseModel):
 class JoinRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    shirt_size: str = Field(min_length=1, max_length=10)
+    shirt_size: str | None = Field(default=None, min_length=1, max_length=10)
     whatsapp_number: str = Field(min_length=5, max_length=255)
 
 
@@ -269,7 +269,7 @@ class InvitationDetails(BaseModel):
 class InvitationAcceptRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    shirt_size: str = Field(min_length=1, max_length=10)
+    shirt_size: str | None = Field(default=None, min_length=1, max_length=10)
     whatsapp_number: str = Field(min_length=5, max_length=255)
 
 
