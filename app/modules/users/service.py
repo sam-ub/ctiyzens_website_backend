@@ -8,6 +8,7 @@ from app.models.user import Role, User
 from app.modules.auth.schemas import UserOut
 from app.modules.users import repository
 from app.modules.users.schemas import (
+    AssignHubRequest,
     HubOverviewStats,
     LeadershipStats,
     NetworkOverviewStats,
@@ -63,7 +64,15 @@ async def list_users(
         limit=limit,
         offset=offset,
     )
-    return [UserListItem.model_validate(item) for item in users]
+    training_counts = await repository.training_completed_by_user(
+        db, [item.id for item in users]
+    )
+    return [
+        UserListItem.model_validate(item).model_copy(
+            update={"training_completed": training_counts.get(item.id, 0)}
+        )
+        for item in users
+    ]
 
 
 async def get_people_summary(
@@ -128,11 +137,24 @@ async def get_me_stats(db: AsyncSession, user: User) -> UserStatsOut:
     )
 
 
-async def assign_own_hub(db: AsyncSession, user: User, hub_id: int) -> UserOut:
-    hub = await repository.get_published_hub(db, hub_id)
-    if hub is None:
-        raise NotFoundError("That hub is not available.")
-    user.hub_id = hub.id
+async def update_me(
+    db: AsyncSession,
+    user: User,
+    data: AssignHubRequest,
+) -> UserOut:
+    changes = data.model_dump(exclude_unset=True)
+    hub = None
+    if "hub_id" in changes:
+        hub = await repository.get_published_hub(db, changes["hub_id"])
+        if hub is None:
+            raise NotFoundError("That hub is not available.")
+    for field, value in changes.items():
+        if field == "profile_photo_url":
+            value = str(value) if value else None
+        setattr(user, field, value)
+    if hub is not None:
+        user.chosen_cityzens_hub = hub.hub_name
+        user.user_location_city = hub.hub_city
     try:
         await db.commit()
         await db.refresh(user)
@@ -140,3 +162,33 @@ async def assign_own_hub(db: AsyncSession, user: User, hub_id: int) -> UserOut:
         await db.rollback()
         raise
     return UserOut.model_validate(user)
+
+
+async def change_role(
+    db: AsyncSession,
+    actor: User,
+    user_id: int,
+    role: Role,
+) -> UserListItem:
+    if actor.role != Role.ADMIN:
+        raise PermissionDeniedError("Only admins can change roles.")
+    target = await repository.get_user(db, user_id)
+    if target is None:
+        raise NotFoundError("User not found.")
+    if target.role == Role.ADMIN:
+        raise PermissionDeniedError("An admin's role cannot be changed.")
+    target.role = role
+    if role in {Role.RUNNER, Role.RUN_TRACKER, Role.RUN_LEADER}:
+        target.runner = True
+        target.run_tracker = role in {Role.RUN_TRACKER, Role.RUN_LEADER}
+        target.run_leader = role == Role.RUN_LEADER
+    try:
+        await db.commit()
+        await db.refresh(target)
+    except Exception:
+        await db.rollback()
+        raise
+    training = await repository.count_training_completed(db, target.id)
+    return UserListItem.model_validate(target).model_copy(
+        update={"training_completed": training}
+    )

@@ -1,7 +1,11 @@
 """
 Pydantic schemas for the users module.
 """
-from pydantic import BaseModel, ConfigDict, Field
+import datetime
+
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
+
+from app.models.user import Role
 
 
 class UserListItem(BaseModel):
@@ -17,10 +21,33 @@ class UserListItem(BaseModel):
     runner: bool
     run_tracker: bool
     run_leader: bool
+    last_login_at: datetime.datetime | None
+    training_completed: int = 0
 
 
 class AssignHubRequest(BaseModel):
-    hub_id: int = Field(gt=0)
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    first_name: str | None = Field(default=None, min_length=1, max_length=100)
+    last_name: str | None = Field(default=None, min_length=1, max_length=100)
+    whatsapp_number: str | None = Field(default=None, min_length=5, max_length=20)
+    sex: str | None = Field(default=None, min_length=1, max_length=50)
+    user_location_country: str | None = Field(default=None, min_length=1, max_length=100)
+    hub_id: int | None = Field(default=None, gt=0)
+    short_bio: str | None = Field(default=None, max_length=2000)
+    profile_photo_url: HttpUrl | None = None
+
+    @model_validator(mode="after")
+    def contains_changes(self):
+        if not self.model_fields_set:
+            raise ValueError("At least one field must be provided.")
+        return self
+
+
+class ChangeRoleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Role
 
 
 class PeopleSummaryOut(BaseModel):

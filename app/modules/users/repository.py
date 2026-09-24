@@ -144,6 +144,27 @@ async def list_users(
     return list(result.scalars().all())
 
 
+async def training_completed_by_user(
+    db: AsyncSession,
+    user_ids: list[int],
+) -> dict[int, int]:
+    if not user_ids:
+        return {}
+    result = await db.execute(
+        select(TrainingProgress.user_id, func.count(TrainingProgress.id))
+        .where(
+            TrainingProgress.user_id.in_(user_ids),
+            TrainingProgress.completed_at.is_not(None),
+        )
+        .group_by(TrainingProgress.user_id)
+    )
+    return {int(user_id): int(count) for user_id, count in result.all()}
+
+
+async def get_user(db: AsyncSession, user_id: int) -> User | None:
+    return await db.get(User, user_id)
+
+
 async def get_published_hub(db: AsyncSession, hub_id: int) -> Hub | None:
     result = await db.execute(
         select(Hub).where(

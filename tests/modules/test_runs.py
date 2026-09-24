@@ -4,7 +4,12 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from app.modules.runs.schemas import BookingOut, RunCreate, RunOut
+from app.modules.runs.schemas import (
+    BookingOut,
+    JoinRunRequest,
+    RunCreate,
+    RunOut,
+)
 from app.modules.runs.service import route_distance_km
 from app.modules.runs.slugs import slug_base
 
@@ -136,6 +141,14 @@ def test_booking_out_exposes_participant_contact_fields() -> None:
     assert booking.email_address == "ada@example.com"
     assert booking.runner_shirt_size == "M"
     assert booking.whatsapp_number == "+2348000000000"
+
+
+def test_join_request_allows_runs_without_shirt_sizes() -> None:
+    request = JoinRunRequest.model_validate(
+        {"whatsapp_number": "+66800000000"}
+    )
+
+    assert request.shirt_size is None
 
 
 def test_only_admin_and_hub_supervisor_can_delete_runs() -> None:
