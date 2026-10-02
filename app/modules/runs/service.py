@@ -9,7 +9,6 @@ import math
 import secrets
 from collections import Counter, defaultdict
 from itertools import pairwise
-from urllib.parse import unquote
 
 import httpx
 from fastapi import BackgroundTasks
@@ -68,7 +67,6 @@ logger = logging.getLogger(__name__)
 
 PUBLISHED_STATUS = "published"
 REJECTED_STATUS = "rejected"
-RUN_IMAGE_MARKER = "/media/run-images/"
 INVITATION_LIFETIME = datetime.timedelta(days=14)
 RUN_CREATOR_ROLES = {
     Role.RUN_LEADER,
@@ -96,6 +94,7 @@ def _run_out(
     assignments = run.__dict__.get("sensor_assignments", [])
     return RunOut.model_validate(run).model_copy(
         update={
+            "run_image": s3.public_run_image_url(run.run_image),
             "hub_name": hub.hub_name if hub is not None else None,
             "participant_count": participant_count,
             "is_joined": is_joined,
@@ -950,9 +949,9 @@ async def get_run_observations(
     if run is None:
         raise NotFoundError("Run not found.")
 
-    observations_total = await repository.count_observations_for_run(db, run_id)
-    observations = await repository.list_observations_for_run(
-        db, run_id, limit=limit, offset=offset
+    observations_total = await repository.count_hub_observations_on_date(db, run.date)
+    observations = await repository.list_hub_observations_on_date(
+        db, run.date, limit=limit, offset=offset
     )
 
     return RunObservationsOut(
@@ -1120,7 +1119,7 @@ async def get_brief_facts(db: AsyncSession, run_id: int) -> BriefFactsOut:
         run_id=run.id,
         run_name=run.run_name,
         run_description=run.run_description,
-        run_image=run.run_image,
+        run_image=s3.public_run_image_url(run.run_image),
         date=run.date,
         starting_time=run.starting_time,
         city=run.city,
@@ -1156,9 +1155,9 @@ async def draft_brief(db: AsyncSession, run_id: int) -> BriefDraftOut:
 
 async def _cover_image(url: str | None) -> bytes | None:
     """Read the run's own image straight from S3, skipping the media redirect."""
-    if not url or RUN_IMAGE_MARKER not in url:
+    object_key = s3.run_image_key_from_url(url)
+    if object_key is None:
         return None
-    object_key = unquote(url.split(RUN_IMAGE_MARKER, 1)[1].split("?", 1)[0])
     try:
         return await run_in_threadpool(s3.fetch_run_image, object_key)
     except (ValueError, s3.S3ConfigurationError, s3.S3DownloadError):

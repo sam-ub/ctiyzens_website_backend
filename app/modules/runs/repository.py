@@ -3,7 +3,7 @@ Data-access for public run listing, AirCast readings, and Spotteron observations
 """
 import datetime
 
-from sqlalchemy import Integer, Numeric, cast, delete, exists, func, or_, select, update
+from sqlalchemy import Date, Integer, Numeric, cast, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
@@ -23,6 +23,9 @@ from app.modules.runs.schemas import RunFilters
 PUBLISHED_STATUSES = ("publish", "published", "approved")
 PENDING_STATUSES = ("pending", "draft", "changes")
 EDITABLE_STATUSES = (*PENDING_STATUSES, "rejected")
+# Spotteron stores this as "urbanbetter hub activity". Compare with spaces
+# removed so "urban better hub activity" matches the same rows.
+HUB_ACTIVITY_OBSERVATION_KEY = "urbanbetterhubactivity"
 
 
 def _run_load_options():
@@ -403,6 +406,22 @@ async def sample_measurements_per_session(
     return list(result.scalars().all())
 
 
+def _hub_activity_on_date(run_date: datetime.date):
+    type_key = func.lower(
+        func.regexp_replace(
+            func.coalesce(SpotteronApi.observation_type_on_the_move, ""),
+            r"\s+",
+            "",
+            "g",
+        )
+    )
+    return (
+        SpotteronApi.spotted_at.is_not(None),
+        cast(SpotteronApi.spotted_at, Date) == run_date,
+        type_key == HUB_ACTIVITY_OBSERVATION_KEY,
+    )
+
+
 async def count_observations_for_run(db: AsyncSession, run_id: int) -> int:
     result = await db.execute(
         select(func.count()).select_from(SpotteronApi).where(SpotteronApi.run_id == run_id)
@@ -420,6 +439,38 @@ async def list_observations_for_run(
     result = await db.execute(
         select(SpotteronApi)
         .where(SpotteronApi.run_id == run_id)
+        .order_by(SpotteronApi.spotted_at.asc().nulls_last(), SpotteronApi.root_id.asc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
+async def count_hub_observations_on_date(
+    db: AsyncSession, run_date: datetime.date | None
+) -> int:
+    if run_date is None:
+        return 0
+    result = await db.execute(
+        select(func.count())
+        .select_from(SpotteronApi)
+        .where(*_hub_activity_on_date(run_date))
+    )
+    return int(result.scalar_one())
+
+
+async def list_hub_observations_on_date(
+    db: AsyncSession,
+    run_date: datetime.date | None,
+    *,
+    limit: int,
+    offset: int,
+) -> list[SpotteronApi]:
+    if run_date is None:
+        return []
+    result = await db.execute(
+        select(SpotteronApi)
+        .where(*_hub_activity_on_date(run_date))
         .order_by(SpotteronApi.spotted_at.asc().nulls_last(), SpotteronApi.root_id.asc())
         .offset(offset)
         .limit(limit)

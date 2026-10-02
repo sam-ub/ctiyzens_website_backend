@@ -41,3 +41,13 @@ class HubCreate(BaseModel):
 
 class NetworkSummaryOut(RoleCounts):
     hubs: int = 0
+
+
+class PublicImpactOut(BaseModel):
+    """Homepage counters. Public, no per-user data."""
+
+    air_quality_readings: int
+    registered_users: int
+    runs: int
+    hubs: int
+    countries: int

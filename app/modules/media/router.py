@@ -214,6 +214,17 @@ async def upload_run_image(
 )
 def get_run_image(object_key: str):
     try:
+        cdn_url = s3.run_image_cdn_url(object_key)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Run image not found.") from exc
+    if cdn_url:
+        # Run images are public and immutable; let browsers cache the hop too.
+        return RedirectResponse(
+            cdn_url,
+            status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+    try:
         download_url = s3.generate_run_image_download(object_key)
     except ValueError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Run image not found.") from exc

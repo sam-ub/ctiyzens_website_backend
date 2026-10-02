@@ -7,7 +7,7 @@ import unicodedata
 from functools import lru_cache
 from pathlib import PurePosixPath
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 from uuid import uuid4
 
 import boto3
@@ -36,6 +36,9 @@ from app.modules.media.schemas import (
 
 UPLOAD_EXPIRES_SECONDS = 15 * 60
 DOWNLOAD_EXPIRES_SECONDS = 60 * 60
+
+#: Path segment of the API's stable run-image URL (``/media/run-images/<key>``).
+RUN_IMAGE_MARKER = "/media/run-images/"
 
 CONTENT_TYPE_EXTENSIONS: dict[str, set[str]] = {
     "image/jpeg": {".jpg", ".jpeg"},
@@ -323,6 +326,45 @@ def fetch_run_image(object_key: str) -> bytes:
     if not content or len(content) > MAX_RUN_IMAGE_BYTES:
         raise S3DownloadError("Run image is empty or larger than the upload limit.")
     return content
+
+
+def _cdn_base() -> str:
+    return settings.MEDIA_CDN_URL.strip().rstrip("/")
+
+
+def run_image_key_from_url(url: str | None) -> str | None:
+    """Extract a validated run-image key from a stored API or CDN URL."""
+
+    if not url:
+        return None
+    path = url.split("?", 1)[0].split("#", 1)[0]
+    cdn = _cdn_base()
+    if RUN_IMAGE_MARKER in path:
+        raw_key = path.split(RUN_IMAGE_MARKER, 1)[1]
+    elif cdn and path.startswith(f"{cdn}/"):
+        raw_key = path[len(cdn) + 1 :]
+    else:
+        return None
+    try:
+        return validate_run_image_key(unquote(raw_key))
+    except ValueError:
+        return None
+
+
+def run_image_cdn_url(object_key: str) -> str | None:
+    cdn = _cdn_base()
+    if not cdn:
+        return None
+    return f"{cdn}/{quote(validate_run_image_key(object_key), safe='/')}"
+
+
+def public_run_image_url(url: str | None) -> str | None:
+    """Rewrite our own run-image links to the CDN; leave any other URL as-is."""
+
+    key = run_image_key_from_url(url)
+    if key is None:
+        return url
+    return run_image_cdn_url(key) or url
 
 
 def generate_run_image_download(object_key: str) -> str:
