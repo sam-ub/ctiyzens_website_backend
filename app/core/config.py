@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     # environment this is ``staging``; production can use its own isolated
     # prefix without changing application code.
     FOLDER: str = "staging"
+    # Public CloudFront origin for the bucket, e.g. https://dxxxx.cloudfront.net.
+    # When set, run images are served from it instead of short-lived S3 links.
+    # The distribution must only expose public prefixes (hero/, <FOLDER>/runs/).
+    MEDIA_CDN_URL: str = ""
 
     # --- AI assistant ---
     LLM_API_KEY: str = ""

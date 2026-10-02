@@ -107,6 +107,45 @@ def test_server_upload_rejects_empty_content() -> None:
         s3.store_project_image(upload_request(size_bytes=1), b"")
 
 
+RUN_KEY = "staging/runs/lagos-run/0123456789abcdef0123456789abcdef-flyer.jpg"
+
+
+def test_run_image_urls_are_rewritten_to_cdn(monkeypatch) -> None:
+    monkeypatch.setattr(s3.settings, "FOLDER", "staging")
+    monkeypatch.setattr(s3.settings, "MEDIA_CDN_URL", "https://cdn.example.test/")
+    api_url = f"https://api.example.test/media/run-images/{RUN_KEY}"
+    cdn_url = f"https://cdn.example.test/{RUN_KEY}"
+
+    assert s3.public_run_image_url(api_url) == cdn_url
+    # Parsing works from either form, so brief covers keep resolving.
+    assert s3.run_image_key_from_url(api_url) == RUN_KEY
+    assert s3.run_image_key_from_url(cdn_url) == RUN_KEY
+    # Organiser-supplied external links are left untouched.
+    assert s3.public_run_image_url("https://img.example.org/x.jpg") == (
+        "https://img.example.org/x.jpg"
+    )
+    assert s3.public_run_image_url(None) is None
+
+
+def test_cdn_never_exposes_other_prefixes(monkeypatch) -> None:
+    monkeypatch.setattr(s3.settings, "FOLDER", "staging")
+    monkeypatch.setattr(s3.settings, "MEDIA_CDN_URL", "https://cdn.example.test")
+    private = "https://api.example.test/media/run-images/staging/profiles/1/a.jpg"
+
+    assert s3.public_run_image_url(private) == private
+    with pytest.raises(ValueError, match="Invalid run image key"):
+        s3.run_image_cdn_url("staging/runs/../profiles/1/a.jpg")
+
+
+def test_run_image_urls_unchanged_without_cdn(monkeypatch) -> None:
+    monkeypatch.setattr(s3.settings, "FOLDER", "staging")
+    monkeypatch.setattr(s3.settings, "MEDIA_CDN_URL", "")
+    api_url = f"https://api.example.test/media/run-images/{RUN_KEY}"
+
+    assert s3.public_run_image_url(api_url) == api_url
+    assert s3.run_image_cdn_url(RUN_KEY) is None
+
+
 def test_download_signing_is_limited_to_project_hierarchy(monkeypatch) -> None:
     captured = {}
 

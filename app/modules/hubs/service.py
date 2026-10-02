@@ -8,12 +8,15 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import PermissionDeniedError
+from app.models.aircast import AircastSessionMeasurement
 from app.models.hub import Hub
+from app.models.run import Run
 from app.models.user import Role, User
 from app.modules.hubs.schemas import (
     HubCreate,
     HubOut,
     NetworkSummaryOut,
+    PublicImpactOut,
     RoleCounts,
 )
 
@@ -109,6 +112,26 @@ async def network_summary(db: AsyncSession, user: User) -> NetworkSummaryOut:
     return NetworkSummaryOut(
         **_counts_from_row(row).model_dump(),
         hubs=int(hubs or 0),
+    )
+
+
+async def _count(db: AsyncSession, statement) -> int:
+    return int(await db.scalar(statement) or 0)
+
+
+async def public_impact(db: AsyncSession) -> PublicImpactOut:
+    """Totals for the public homepage. Counts whole tables, not a user's view."""
+    country = func.nullif(func.trim(Hub.country), "")
+    return PublicImpactOut(
+        air_quality_readings=await _count(
+            db, select(func.count()).select_from(AircastSessionMeasurement)
+        ),
+        registered_users=await _count(db, select(func.count()).select_from(User)),
+        runs=await _count(db, select(func.count()).select_from(Run)),
+        hubs=await _count(db, select(func.count()).select_from(Hub)),
+        countries=await _count(
+            db, select(func.count(func.distinct(func.lower(country)))).where(country.is_not(None))
+        ),
     )
 
 
