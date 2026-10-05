@@ -86,7 +86,8 @@ class Run(Base):
         nullable=True,
         index=True,
     )
-    # Project activations are runs created with a reduced set of fields.
+    # Optional link to a project. Null when the run is not part of one.
+    # Project details load these rows; project creation does not insert them.
     project_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("projects.id", ondelete="SET NULL"),
         nullable=True,

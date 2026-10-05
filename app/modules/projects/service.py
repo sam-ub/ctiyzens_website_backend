@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import NotFoundError
 from app.models.project import Project, ProjectStageStatus, ProjectStatus
 from app.models.user import User
+from app.modules.media.s3 import public_partner_media_url, public_project_media_url
 from app.modules.projects import repository
 from app.modules.projects.schemas import (
     ActivationStatus,
@@ -50,13 +51,15 @@ def _project_out(project: Project) -> ProjectOut:
                 pictures=[
                     StagePictureOut(
                         id=picture.id,
-                        url=picture.url,
+                        url=public_project_media_url(picture.url) or picture.url,
                         alt_text=picture.alt_text,
                         caption=picture.caption,
                         position=picture.position,
                     )
                     for picture in stage.pictures
                 ],
+                report_url=public_project_media_url(stage.report_url),
+                report_filename=stage.report_filename,
             )
             for stage in project.stages
         ],
@@ -74,13 +77,13 @@ def _project_out(project: Project) -> ProjectOut:
         ],
         partners=[
             ProjectPartnerOut(
-                id=partner.id,
-                name=partner.name,
-                role=partner.role,
-                website_url=partner.website_url,
-                logo_url=partner.logo_url,
+                id=link.partner.id,
+                name=link.partner.name,
+                website_url=link.partner.website_url,
+                logo_url=public_partner_media_url(link.partner.logo_url),
             )
-            for partner in project.partners
+            for link in project.partners
+            if link.partner is not None
         ],
     )
 
@@ -97,8 +100,18 @@ async def create_project(
         missing = ", ".join(str(hub_id) for hub_id in missing_hub_ids)
         raise NotFoundError(f"Project hubs not found: {missing}.")
 
+    found_partners = {
+        partner.id: partner
+        for partner in await repository.get_partners(db, data.partner_ids)
+    }
+    missing_partner_ids = [partner_id for partner_id in data.partner_ids if partner_id not in found_partners]
+    if missing_partner_ids:
+        missing = ", ".join(str(partner_id) for partner_id in missing_partner_ids)
+        raise NotFoundError(f"Project partners not found: {missing}.")
+    partners = [found_partners[partner_id] for partner_id in data.partner_ids]
+
     try:
-        project = await repository.create_project(db, data, creator, hubs)
+        project = await repository.create_project(db, data, creator, hubs, partners)
         project_id = project.id
         await db.commit()
     except Exception:

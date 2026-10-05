@@ -1,9 +1,9 @@
-"""Projects, their hubs, stages, stage pictures, and partners.
+"""Projects, their hubs, stages, stage pictures, and selected partners.
 
-Project activations are represented by the existing ``runs`` table. A run
-with ``project_id`` set is an activation created as part of that project;
-it can be completed later through the normal run workflow without copying
-the run data into a second activation table.
+Partners live in their own catalog. A project only stores which of those
+partners it uses. Project activations are runs, created in the run workflow
+with an optional ``project_id``. Loading a project includes every run whose
+``project_id`` points at it.
 """
 
 from __future__ import annotations
@@ -157,6 +157,8 @@ class ProjectStage(Base):
     )
     start_date: Mapped[datetime.date | None] = mapped_column(Date)
     end_date: Mapped[datetime.date | None] = mapped_column(Date)
+    report_url: Mapped[str | None] = mapped_column(Text)
+    report_filename: Mapped[str | None] = mapped_column(String(255))
 
     project: Mapped[Project] = relationship(back_populates="stages")
     pictures: Mapped[list[ProjectStagePicture]] = relationship(
@@ -190,8 +192,31 @@ class ProjectStagePicture(Base):
     stage: Mapped[ProjectStage] = relationship(back_populates="pictures")
 
 
+class Partner(TimestampMixin, Base):
+    """An organisation shown on the homepage and selectable on a project."""
+
+    __tablename__ = "partners"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    website_url: Mapped[str | None] = mapped_column(Text)
+    logo_url: Mapped[str | None] = mapped_column(Text)
+
+    project_links: Mapped[list[ProjectPartner]] = relationship(
+        back_populates="partner",
+        passive_deletes=True,
+    )
+
+
 class ProjectPartner(Base):
     __tablename__ = "project_partners"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "partner_id",
+            name="uq_project_partners_project_partner",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     project_id: Mapped[int] = mapped_column(
@@ -199,9 +224,11 @@ class ProjectPartner(Base):
         nullable=False,
         index=True,
     )
-    name: Mapped[str] = mapped_column(String(255), nullable=False)
-    role: Mapped[str | None] = mapped_column(String(255))
-    website_url: Mapped[str | None] = mapped_column(Text)
-    logo_url: Mapped[str | None] = mapped_column(Text)
+    partner_id: Mapped[int] = mapped_column(
+        ForeignKey("partners.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
 
     project: Mapped[Project] = relationship(back_populates="partners")
+    partner: Mapped[Partner] = relationship(back_populates="project_links")

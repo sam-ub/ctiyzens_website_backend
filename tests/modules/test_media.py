@@ -80,7 +80,18 @@ def test_presigned_post_enforces_content_type_and_size(monkeypatch) -> None:
     )
 
 
-def test_server_upload_stores_image_with_metadata(monkeypatch) -> None:
+def _jpeg_bytes() -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    image = Image.new("RGB", (2000, 40), color=(220, 40, 20))
+    buffer = BytesIO()
+    image.save(buffer, format="JPEG")
+    return buffer.getvalue()
+
+
+def test_server_upload_stores_resized_jpeg(monkeypatch) -> None:
     captured = {}
 
     class FakeS3Client:
@@ -91,15 +102,52 @@ def test_server_upload_stores_image_with_metadata(monkeypatch) -> None:
     monkeypatch.setattr(s3.settings, "FOLDER", "staging")
     monkeypatch.setattr(s3.settings, "S3_BUCKET_NAME", "cityzens-test")
     monkeypatch.setattr(s3.settings, "AWS_REGION", "eu-west-1")
+    monkeypatch.setattr(s3.settings, "MEDIA_CDN_URL", "https://cdn.example.test")
 
-    result = s3.store_project_image(upload_request(size_bytes=5), b"image")
+    original = _jpeg_bytes()
+    result = s3.store_project_image(upload_request(size_bytes=len(original)), original)
 
     assert captured["Bucket"] == "cityzens-test"
     assert captured["Key"].startswith("staging/projects/")
-    assert captured["Body"] == b"image"
+    assert captured["Key"].endswith(".jpg")
+    from io import BytesIO
+
+    from PIL import Image
+
+    assert captured["Body"].startswith(b"\xff\xd8")
+    assert Image.open(BytesIO(captured["Body"])).size[0] <= 1600
     assert captured["ContentType"] == "image/jpeg"
     assert captured["CacheControl"] == "public, max-age=31536000, immutable"
     assert result.object_key == captured["Key"]
+    assert result.file_url.startswith("https://cdn.example.test/staging/projects/")
+
+
+def test_partner_logo_is_resized_and_served_from_cloudfront(monkeypatch) -> None:
+    captured = {}
+
+    class FakeS3Client:
+        def put_object(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(s3, "get_s3_client", lambda: FakeS3Client())
+    monkeypatch.setattr(s3.settings, "FOLDER", "staging")
+    monkeypatch.setattr(s3.settings, "S3_BUCKET_NAME", "cityzens-test")
+    monkeypatch.setattr(s3.settings, "AWS_REGION", "eu-west-1")
+    monkeypatch.setattr(s3.settings, "MEDIA_CDN_URL", "https://cdn.example.test")
+
+    result = s3.store_partner_logo("City Partner.PNG", _jpeg_bytes())
+
+    from io import BytesIO
+
+    from PIL import Image
+
+    stored = Image.open(BytesIO(captured["Body"]))
+    assert captured["ContentType"] == "image/png"
+    assert captured["Key"].startswith("staging/partners/")
+    assert captured["Key"].endswith("-city-partner.png")
+    assert max(stored.size) <= 800
+    assert result.file_url.startswith("https://cdn.example.test/staging/partners/")
+    assert s3.public_partner_media_url(result.file_url) == result.file_url
 
 
 def test_server_upload_rejects_empty_content() -> None:
