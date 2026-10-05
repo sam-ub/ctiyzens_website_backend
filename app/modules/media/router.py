@@ -18,13 +18,15 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import RedirectResponse
 
 from app.core.deps import CurrentUser, require_role
-from app.models.user import User
+from app.models.user import Role, User
 from app.modules.media import s3
 from app.modules.media.schemas import (
     MAX_DEVICE_REPORT_IMAGE_BYTES,
     MAX_FEEDBACK_IMAGE_BYTES,
+    MAX_PARTNER_LOGO_BYTES,
     MAX_PROFILE_IMAGE_BYTES,
     MAX_PROJECT_IMAGE_BYTES,
+    MAX_PROJECT_REPORT_BYTES,
     MAX_RUN_IMAGE_BYTES,
     DeviceReportImageUploadRequest,
     DeviceReportImageUploadResponse,
@@ -86,7 +88,6 @@ def presign_project_image_upload(
 
 @router.post("/project-images", response_model=ProjectImageUploadResponse)
 async def upload_project_image(
-    request: Request,
     _uploader: ProjectMediaUploader,
     file: Annotated[UploadFile, File()],
     project_name: Annotated[str, Form(min_length=1, max_length=255)],
@@ -111,11 +112,7 @@ async def upload_project_image(
             stage_position=stage_position,
         )
         stored = await run_in_threadpool(s3.store_project_image, upload, content)
-        stable_url = request.url_for(
-            "get_project_image",
-            object_key=stored.object_key,
-        )
-        return stored.model_copy(update={"file_url": str(stable_url)})
+        return stored
     except (ValidationError, ValueError) as exc:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -129,6 +126,80 @@ async def upload_project_image(
         ) from exc
     except s3.S3UploadError as exc:
         logger.exception("Could not store project image in S3")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Media upload service is unavailable.",
+        ) from exc
+
+
+@router.post("/partner-logos", response_model=ProjectImageUploadResponse)
+async def upload_partner_logo(
+    _admin: Annotated[User, Depends(require_role(Role.ADMIN))],
+    file: Annotated[UploadFile, File()],
+):
+    """Resize a partner logo and store it for the partner catalog."""
+
+    content = await file.read(MAX_PARTNER_LOGO_BYTES + 1)
+    await file.close()
+    try:
+        return await run_in_threadpool(
+            s3.store_partner_logo,
+            file.filename or "logo",
+            content,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Choose a JPG, PNG, WebP or AVIF logo up to 5 MB.",
+        ) from exc
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Media uploads are not configured.",
+        ) from exc
+    except s3.S3UploadError as exc:
+        logger.exception("Could not store partner logo in S3")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Media upload service is unavailable.",
+        ) from exc
+
+
+@router.post("/project-reports", response_model=ProjectImageUploadResponse)
+async def upload_project_report(
+    _uploader: ProjectMediaUploader,
+    file: Annotated[UploadFile, File()],
+    project_name: Annotated[str, Form(min_length=1, max_length=255)],
+    stage_name: Annotated[str, Form(min_length=1, max_length=255)],
+    stage_position: Annotated[int, Form(ge=1, le=100)],
+):
+    """Store an optional PDF report for one project stage."""
+
+    content = await file.read(MAX_PROJECT_REPORT_BYTES + 1)
+    await file.close()
+    try:
+        return await run_in_threadpool(
+            s3.store_project_report,
+            project_name=project_name,
+            stage_name=stage_name,
+            stage_position=stage_position,
+            file_name=file.filename or "report.pdf",
+            content=content,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Choose a PDF report up to 15 MB.",
+        ) from exc
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Media uploads are not configured.",
+        ) from exc
+    except s3.S3UploadError as exc:
+        logger.exception("Could not store project report in S3")
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY,
             "Media upload service is unavailable.",

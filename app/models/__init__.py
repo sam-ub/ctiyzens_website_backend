@@ -10,6 +10,7 @@ from app.models.feedback import Feedback
 from app.models.hub import Hub
 from app.models.notification import Notification
 from app.models.project import (
+    Partner,
     Project,
     ProjectPartner,
     ProjectStage,
@@ -32,6 +33,7 @@ __all__ = [
     "Feedback",
     "Hub",
     "Notification",
+    "Partner",
     "Project",
     "ProjectPartner",
     "ProjectStage",

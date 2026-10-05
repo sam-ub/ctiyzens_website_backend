@@ -18,8 +18,10 @@ from app.core.config import settings
 from app.modules.media.schemas import (
     MAX_DEVICE_REPORT_IMAGE_BYTES,
     MAX_FEEDBACK_IMAGE_BYTES,
+    MAX_PARTNER_LOGO_BYTES,
     MAX_PROFILE_IMAGE_BYTES,
     MAX_PROJECT_IMAGE_BYTES,
+    MAX_PROJECT_REPORT_BYTES,
     MAX_RUN_IMAGE_BYTES,
     DeviceReportImageUploadRequest,
     DeviceReportImageUploadResponse,
@@ -174,22 +176,59 @@ def generate_project_image_upload(data: PresignUploadRequest) -> PresignUploadRe
     )
 
 
+PROJECT_IMAGE_MAX_EDGE = 1600
+
+
+def resize_project_image(content: bytes) -> bytes:
+    """Shrink a stage photo to a JPEG whose longest side is at most 1600px."""
+
+    from io import BytesIO
+
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    try:
+        with Image.open(BytesIO(content)) as image:
+            image = ImageOps.exif_transpose(image)
+            if image.mode != "RGB":
+                image = image.convert("RGB")
+            image.thumbnail(
+                (PROJECT_IMAGE_MAX_EDGE, PROJECT_IMAGE_MAX_EDGE),
+                Image.Resampling.LANCZOS,
+            )
+            buffer = BytesIO()
+            image.save(buffer, format="JPEG", quality=82, optimize=True)
+    except (UnidentifiedImageError, OSError) as exc:
+        raise ValueError("Image could not be processed.") from exc
+    resized = buffer.getvalue()
+    if not resized or len(resized) > MAX_PROJECT_IMAGE_BYTES:
+        raise ValueError("Image must be between 1 byte and 10 MB.")
+    return resized
+
+
 def store_project_image(
     data: PresignUploadRequest,
     content: bytes,
 ) -> ProjectImageUploadResponse:
-    """Store one validated image under its organized project/stage key."""
+    """Resize one stage photo and store it under its project/stage key."""
 
     if not content or len(content) > MAX_PROJECT_IMAGE_BYTES:
         raise ValueError("Image must be between 1 byte and 10 MB.")
 
-    object_key = build_project_image_key(data)
+    resized = resize_project_image(content)
+    stored_as = data.model_copy(
+        update={
+            "content_type": "image/jpeg",
+            "file_name": "stage.jpg",
+            "size_bytes": len(resized),
+        }
+    )
+    object_key = build_project_image_key(stored_as)
     try:
         get_s3_client().put_object(
             Bucket=settings.S3_BUCKET_NAME,
             Key=object_key,
-            Body=content,
-            ContentType=data.content_type,
+            Body=resized,
+            ContentType="image/jpeg",
             CacheControl="public, max-age=31536000, immutable",
         )
     except (BotoCoreError, ClientError) as exc:
@@ -197,7 +236,48 @@ def store_project_image(
 
     return ProjectImageUploadResponse(
         object_key=object_key,
-        file_url=_object_url(object_key),
+        file_url=public_project_media_url(_object_url(object_key)) or _object_url(object_key),
+    )
+
+
+def store_project_report(
+    *,
+    project_name: str,
+    stage_name: str,
+    stage_position: int,
+    file_name: str,
+    content: bytes,
+) -> ProjectImageUploadResponse:
+    """Store an optional stage report PDF and return its public URL."""
+
+    if not content or len(content) > MAX_PROJECT_REPORT_BYTES:
+        raise ValueError("Report must be a PDF between 1 byte and 15 MB.")
+    if not content.startswith(b"%PDF"):
+        raise ValueError("Report must be a PDF.")
+
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    project = _slug(project_name, "project")
+    stage = _slug(stage_name, "stage")
+    stem = _slug(PurePosixPath(file_name).stem, "report")
+    object_key = (
+        f"{root}/projects/{project}/stages/"
+        f"{stage_position:02d}-{stage}/reports/{uuid4().hex}-{stem}.pdf"
+    )
+    try:
+        get_s3_client().put_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Body=content,
+            ContentType="application/pdf",
+            CacheControl="public, max-age=31536000, immutable",
+        )
+    except (BotoCoreError, ClientError) as exc:
+        raise S3UploadError("Could not store the S3 object.") from exc
+
+    stored_url = _object_url(object_key)
+    return ProjectImageUploadResponse(
+        object_key=object_key,
+        file_url=public_project_media_url(stored_url) or stored_url,
     )
 
 
@@ -330,6 +410,118 @@ def fetch_run_image(object_key: str) -> bytes:
 
 def _cdn_base() -> str:
     return settings.MEDIA_CDN_URL.strip().rstrip("/")
+
+
+def project_media_key_from_url(url: str | None) -> str | None:
+    """Return the S3 key when a URL points at a project file we stored."""
+
+    if not url:
+        return None
+    path = unquote(url.split("?", 1)[0].split("#", 1)[0]).replace("\\", "/")
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    marker = f"{root}/projects/"
+    index = path.find(marker)
+    if index < 0:
+        return None
+    key = path[index:].lstrip("/")
+    parts = PurePosixPath(key).parts
+    if ".." in parts or len(parts) < 4:
+        return None
+    return key
+
+
+def public_project_media_url(url: str | None) -> str | None:
+    """Rewrite a stored project file to CloudFront. Other URLs stay as they are."""
+
+    key = project_media_key_from_url(url)
+    cdn = _cdn_base()
+    if key is None or not cdn:
+        return url
+    return f"{cdn}/{quote(key, safe='/')}"
+
+
+PARTNER_LOGO_MAX_EDGE = 800
+
+
+def resize_partner_logo(content: bytes) -> bytes:
+    """Shrink a partner logo to a PNG whose longest side is at most 800px."""
+
+    from io import BytesIO
+
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    try:
+        with Image.open(BytesIO(content)) as image:
+            image = ImageOps.exif_transpose(image)
+            image = image.convert("RGBA")
+            image.thumbnail(
+                (PARTNER_LOGO_MAX_EDGE, PARTNER_LOGO_MAX_EDGE),
+                Image.Resampling.LANCZOS,
+            )
+            buffer = BytesIO()
+            image.save(buffer, format="PNG", optimize=True)
+    except (UnidentifiedImageError, OSError) as exc:
+        raise ValueError("Image could not be processed.") from exc
+    resized = buffer.getvalue()
+    if not resized or len(resized) > MAX_PARTNER_LOGO_BYTES:
+        raise ValueError("Logo must be between 1 byte and 5 MB.")
+    return resized
+
+
+def store_partner_logo(file_name: str, content: bytes) -> ProjectImageUploadResponse:
+    """Resize one partner logo and store it under the partners prefix."""
+
+    if not content or len(content) > MAX_PARTNER_LOGO_BYTES:
+        raise ValueError("Logo must be between 1 byte and 5 MB.")
+
+    resized = resize_partner_logo(content)
+    stem = _slug(PurePosixPath(file_name).stem, "logo")
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    object_key = f"{root}/partners/{uuid4().hex}-{stem}.png"
+    try:
+        get_s3_client().put_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Body=resized,
+            ContentType="image/png",
+            CacheControl="public, max-age=31536000, immutable",
+        )
+    except (BotoCoreError, ClientError) as exc:
+        raise S3UploadError("Could not store the S3 object.") from exc
+
+    stored_url = _object_url(object_key)
+    return ProjectImageUploadResponse(
+        object_key=object_key,
+        file_url=public_partner_media_url(stored_url) or stored_url,
+    )
+
+
+def partner_media_key_from_url(url: str | None) -> str | None:
+    """Return the S3 key when a URL points at a partner logo we stored."""
+
+    if not url:
+        return None
+    path = unquote(url.split("?", 1)[0].split("#", 1)[0]).replace("\\", "/")
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    marker = f"{root}/partners/"
+    index = path.find(marker)
+    if index < 0:
+        return None
+    key = path[index:].lstrip("/")
+    parts = PurePosixPath(key).parts
+    if ".." in parts or len(parts) < 3:
+        return None
+    return key
+
+
+def public_partner_media_url(url: str | None) -> str | None:
+    """Rewrite a stored partner logo to CloudFront. Other URLs stay as they are."""
+
+    key = partner_media_key_from_url(url)
+    cdn = _cdn_base()
+    if key is None or not cdn:
+        return url
+    return f"{cdn}/{quote(key, safe='/')}"
 
 
 def run_image_key_from_url(url: str | None) -> str | None:

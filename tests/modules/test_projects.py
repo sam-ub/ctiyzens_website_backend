@@ -2,7 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.models.hub import Hub
-from app.models.run import Run
+from app.models.project import Partner
 from app.models.user import Role, User
 from app.modules.projects import repository
 from app.modules.projects.router import PROJECT_CREATOR_ROLES
@@ -27,74 +27,38 @@ def project_payload() -> dict:
                         "alt_text": "Community planning session",
                     }
                 ],
+                "report_url": "https://cdn.example.test/mobilisation.pdf",
+                "report_filename": "mobilisation.pdf",
             }
         ],
-        "activations": [
-            {"name": "Ogudu activation"},
-            {"name": "Ikeja activation"},
-        ],
-        "partners": [{"name": "Lagos City Partner", "role": "Delivery partner"}],
+        "partner_ids": [3],
     }
 
 
-def test_project_contract_accepts_multiple_activations() -> None:
+def test_project_contract_accepts_a_project_without_runs() -> None:
     project = ProjectCreate.model_validate(project_payload())
 
     assert project.name == "Clean Air Neighbourhoods"
-    assert [activation.name for activation in project.activations] == [
-        "Ogudu activation",
-        "Ikeja activation",
-    ]
+    assert "activations" not in ProjectCreate.model_fields
+    assert project.partner_ids == [3]
+    assert "partners" not in ProjectCreate.model_fields
     assert len(project.stages[0].pictures) == 1
+    assert project.stages[0].report_filename == "mobilisation.pdf"
 
 
-def test_project_contract_rejects_activation_status_override() -> None:
+def test_project_contract_rejects_duplicate_hubs() -> None:
     payload = project_payload()
-    payload["activations"][0]["status"] = "published"
+    payload["hub_ids"] = [7, 7]
 
-    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+    with pytest.raises(ValidationError, match="hub_ids must not contain duplicates"):
         ProjectCreate.model_validate(payload)
 
 
-@pytest.mark.parametrize(
-    ("change", "message"),
-    [
-        (
-            {"hub_ids": [7, 8]},
-            "each activation must specify hub_id",
-        ),
-        (
-            {
-                "activations": [
-                    {
-                        "name": "Ogudu activation",
-                        "hub_id": 99,
-                    }
-                ]
-            },
-            "is not one of the project's hubs",
-        ),
-        (
-            {
-                "activations": [
-                    {
-                        "name": "Ogudu activation",
-                        "date": "2027-01-01",
-                    }
-                ]
-            },
-            "date must fall within the project period",
-        ),
-    ],
-)
-def test_project_contract_rejects_ambiguous_or_invalid_activations(
-    change: dict,
-    message: str,
-) -> None:
+def test_project_contract_rejects_duplicate_partners() -> None:
     payload = project_payload()
-    payload.update(change)
+    payload["partner_ids"] = [3, 3]
 
-    with pytest.raises(ValidationError, match=message):
+    with pytest.raises(ValidationError, match="partner_ids must not contain duplicates"):
         ProjectCreate.model_validate(payload)
 
 
@@ -123,7 +87,7 @@ class FakeSession:
 
 
 @pytest.mark.asyncio
-async def test_project_creation_builds_lightweight_runs_for_activations() -> None:
+async def test_project_creation_does_not_create_runs() -> None:
     data = ProjectCreate.model_validate(project_payload())
     creator = User(
         id=42,
@@ -142,21 +106,12 @@ async def test_project_creation_builds_lightweight_runs_for_activations() -> Non
     )
     db = FakeSession()
 
-    project = await repository.create_project(db, data, creator, [hub])  # type: ignore[arg-type]
+    partner = Partner(id=3, name="Lagos City Partner", logo_url="https://cdn.example.test/logo.png")
+    project = await repository.create_project(db, data, creator, [hub], [partner])  # type: ignore[arg-type]
 
     assert db.added is project
     assert db.flushed is True
-    assert len(project.activations) == 2
-    assert all(isinstance(activation, Run) for activation in project.activations)
-    assert [activation.run_name for activation in project.activations] == [
-        "Ogudu activation",
-        "Ikeja activation",
-    ]
-    assert all(activation.hub_ref_id == 7 for activation in project.activations)
-    assert all(activation.organiser_id == 42 for activation in project.activations)
-    assert [activation.cct_status for activation in project.activations] == [
-        "draft",
-        "draft",
-    ]
+    assert project.activations == []
+    assert project.stages[0].report_url == "https://cdn.example.test/mobilisation.pdf"
     assert len(project.stages[0].pictures) == 1
-    assert project.partners[0].name == "Lagos City Partner"
+    assert project.partners[0].partner is partner

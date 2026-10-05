@@ -21,6 +21,7 @@ dependencies = [
     "python-pptx>=1.0",
     "reportlab>=4.2",       # training certificate PDFs
     "boto3>=1.34",           # S3
+    "pillow>=10.4",          # resize project stage photos before they are stored
     "python-multipart>=0.0.9",
     "jinja2>=3.1",
 ]
