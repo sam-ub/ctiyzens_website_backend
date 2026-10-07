@@ -1146,10 +1146,18 @@ async def get_brief_facts(db: AsyncSession, run_id: int) -> BriefFactsOut:
         db, session_ids, per_session=180
     )
     peak = await repository.peak_measurement_for_sessions(db, session_ids)
-    observations_total = await repository.count_observations_for_run(db, run.id)
-    observations = await repository.list_observations_for_run(
-        db, run.id, limit=500, offset=0
-    )
+    # Same set the data portal shows: hub-activity observations on the run date.
+    observations_total = await repository.count_hub_observations_on_date(db, run.date)
+    observations = []
+    offset = 0
+    while len(observations) < observations_total:
+        page = await repository.list_hub_observations_on_date(
+            db, run.date, limit=10_000, offset=offset
+        )
+        if not page:
+            break
+        observations.extend(page)
+        offset += len(page)
     organiser = run.organiser
     return BriefFactsOut(
         run_id=run.id,
