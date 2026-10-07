@@ -276,29 +276,38 @@ def _sensor_slide(presentation, sensor: SensorFacts, index: int, route: bytes | 
 
 def _heat_slide(presentation, facts: BriefFactsOut) -> None:
     slide = _blank(presentation, PAGE)
-    _heading(slide, "03", "Heat along the route")
+    _heading(slide, "03", "Temperature and humidity")
     heat = facts.heat
-    metrics = [
-        ("Heat points", f"{heat.readings_count:,}", None),
-        ("Mean temperature", f"{heat.mean_temperature} °C", None),
-        ("Min temperature", f"{heat.min_temperature} °C", None),
-        ("Max temperature", f"{heat.max_temperature} °C", None),
-        ("Mean humidity", f"{heat.mean_humidity}%", None),
-        ("Min humidity", f"{heat.min_humidity}%", None),
-        ("Max humidity", f"{heat.max_humidity}%", None),
+    groups = [
+        (
+            "Temperature",
+            1.45,
+            [
+                ("Temp points", f"{heat.readings_count:,}"),
+                ("Mean temperature", f"{heat.mean_temperature} °C"),
+                ("Min temperature", f"{heat.min_temperature} °C"),
+                ("Max temperature", f"{heat.max_temperature} °C"),
+            ],
+        ),
+        (
+            "Humidity",
+            4.15,
+            [
+                ("Hum points", f"{heat.readings_count:,}"),
+                ("Mean humidity", f"{heat.mean_humidity}%"),
+                ("Min humidity", f"{heat.min_humidity}%"),
+                ("Max humidity", f"{heat.max_humidity}%"),
+            ],
+        ),
     ]
     gap = 0.16
     width = (CONTENT_W - gap * 3) / 4
-    for index, (label, value, note) in enumerate(metrics):
-        column = index % 4
-        row = index // 4
-        left = MARGIN + column * (width + gap)
-        top = 1.55 + row * 2.05
-        shape = _card(slide, left, top, width, 1.85, WHITE, radius=0.16, line=LINE)
-        lines = [(label.upper(), 11, MUTED, True), (value, 22, NAVY, True)]
-        if note:
-            lines.append((note, 12, MUTED, False))
-        _fill(shape, lines)
+    for title, top, metrics in groups:
+        _text(slide, MARGIN, top, CONTENT_W, 0.35, title, 16, NAVY, bold=True)
+        for index, (label, value) in enumerate(metrics):
+            left = MARGIN + index * (width + gap)
+            shape = _card(slide, left, top + 0.4, width, 1.7, WHITE, radius=0.16, line=LINE)
+            _fill(shape, [(label.upper(), 11, MUTED, True), (value, 22, NAVY, True)])
 
 
 def _observations_slide(presentation, facts: BriefFactsOut, narrative: BriefNarrative) -> None:
