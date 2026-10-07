@@ -104,6 +104,12 @@ class Settings(BaseSettings):
         "waziri@urbanbetter.science,coordinator@urbanbetter.science"
     )
 
+    # --- AirCast sync (private sensor ingest) ---
+    # The dashboard never calls this host. An admin pull is proxied from here
+    # so the token stays on the server.
+    AIRCAST_SYNC_URL: str = "http://10.0.14.28:8310/aircast/sync"
+    AIRCAST_SYNC_TOKEN: str = ""
+
     # --- Spotteron (mobile app activity import) ---
     # Client secret used to mint a short-lived OAuth Bearer token.
     SPOTTERON_TOKEN: str = ""

@@ -30,6 +30,7 @@ def _project_out(project: Project) -> ProjectOut:
         created_by_id=project.created_by_id,
         created_at=project.created_at,
         updated_at=project.updated_at,
+        objectives=list(project.objectives or []),
         hubs=[
             HubReferenceOut(
                 id=hub.id,
@@ -122,6 +123,47 @@ async def create_project(
     if created is None:
         raise NotFoundError("Project was created but could not be reloaded.")
     return _project_out(created)
+
+
+async def update_project(
+    db: AsyncSession,
+    project_id: int,
+    data: ProjectCreate,
+) -> ProjectOut:
+    project = await repository.get_project(db, project_id)
+    if project is None:
+        raise NotFoundError("Project not found.")
+
+    hubs = await repository.get_hubs(db, data.hub_ids)
+    found_hub_ids = {hub.id for hub in hubs}
+    missing_hub_ids = sorted(set(data.hub_ids) - found_hub_ids)
+    if missing_hub_ids:
+        missing = ", ".join(str(hub_id) for hub_id in missing_hub_ids)
+        raise NotFoundError(f"Project hubs not found: {missing}.")
+
+    found_partners = {
+        partner.id: partner
+        for partner in await repository.get_partners(db, data.partner_ids)
+    }
+    missing_partner_ids = [
+        partner_id for partner_id in data.partner_ids if partner_id not in found_partners
+    ]
+    if missing_partner_ids:
+        missing = ", ".join(str(partner_id) for partner_id in missing_partner_ids)
+        raise NotFoundError(f"Project partners not found: {missing}.")
+    partners = [found_partners[partner_id] for partner_id in data.partner_ids]
+
+    try:
+        await repository.update_project(db, project, data, hubs, partners)
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+
+    updated = await repository.get_project(db, project_id)
+    if updated is None:
+        raise NotFoundError("Project was updated but could not be reloaded.")
+    return _project_out(updated)
 
 
 async def get_project(db: AsyncSession, project_id: int) -> ProjectOut:
