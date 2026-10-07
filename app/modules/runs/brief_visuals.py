@@ -28,6 +28,9 @@ TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 TILE = 256
 MAX_IMAGE_BYTES = 8_000_000
 SPOTTERON_HOST = "dl.spotteron.com"
+PHOTO_CONCURRENCY = 3
+PHOTO_ATTEMPTS = 3
+_IMAGE_SIGNATURES = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a")
 MAP_WIDTH = 1800
 MAP_HEIGHT = 375
 CHART_WIDTH = 1800
@@ -368,23 +371,30 @@ async def load_assets(
     """Download photos and render one route map per sensor. Failures are skipped."""
     from app.modules.media import s3
 
-    timeout = httpx.Timeout(8.0, connect=4.0)
+    timeout = httpx.Timeout(20.0, connect=12.0)
+    # Opening many TLS connections to Spotteron at once makes them all time
+    # out mid-handshake, so photos are fetched a few at a time.
+    photo_slots = asyncio.Semaphore(PHOTO_CONCURRENCY)
     async with httpx.AsyncClient(
         timeout=timeout,
         follow_redirects=False,
         headers={"User-Agent": USER_AGENT},
+        limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
     ) as client:
         loaded = await asyncio.gather(
-            *(_load_image(client, s3, url) for url in image_urls(facts))
+            *(_load_image(client, s3, url, photo_slots) for url in image_urls(facts))
         )
         maps = await _load_maps(client, facts.air_quality.sensors)
     images = {url: data for url, data in loaded if data is not None}
     return images, maps
 
 
-async def _load_image(client: httpx.AsyncClient, s3, url: str) -> tuple[str, bytes | None]:
+async def _load_image(
+    client: httpx.AsyncClient, s3, url: str, slots: asyncio.Semaphore
+) -> tuple[str, bytes | None]:
     try:
-        raw = await _read_image(client, s3, url)
+        async with slots:
+            raw = await _read_image(client, s3, url)
         if raw is None:
             return url, None
         prepared = await run_in_threadpool(prepare_image, raw)
@@ -408,11 +418,22 @@ async def _read_image(client: httpx.AsyncClient, s3, url: str) -> bytes | None:
 
 async def _fetch_remote_image(client: httpx.AsyncClient, url: str) -> bytes | None:
     current = url
-    for _ in range(4):
+    redirects = 0
+    attempts = 0
+    while redirects < 4:
         if not image_host_allowed(current, initial=current == url):
             return None
         try:
             response = await client.get(current)
+        except httpx.TransportError:
+            attempts += 1
+            if attempts >= PHOTO_ATTEMPTS:
+                logger.warning(
+                    "Brief photo download failed from %s", urlparse(current).netloc
+                )
+                return None
+            await asyncio.sleep(0.5 * attempts)
+            continue
         except httpx.HTTPError:
             return None
         if response.status_code in {301, 302, 303, 307, 308}:
@@ -420,17 +441,33 @@ async def _fetch_remote_image(client: httpx.AsyncClient, url: str) -> bytes | No
             if not location:
                 return None
             current = urljoin(current, location)
+            redirects += 1
             continue
-        content_type = response.headers.get("content-type", "")
+        content = response.content
         if (
             not response.is_success
-            or not content_type.startswith("image/")
-            or not response.content
-            or len(response.content) > MAX_IMAGE_BYTES
+            or not content
+            or len(content) > MAX_IMAGE_BYTES
+            or not looks_like_image(response.headers.get("content-type", ""), content)
         ):
             return None
-        return response.content
+        return content
     return None
+
+
+def looks_like_image(content_type: str, content: bytes) -> bool:
+    """Accept an image by its header, or by its bytes when the header is missing.
+
+    Spotteron's CDN serves photos with no Content-Type, only a .jpg filename.
+    """
+    kind = content_type.split(";", 1)[0].strip().lower()
+    if kind.startswith("image/"):
+        return True
+    if kind not in {"", "application/octet-stream", "binary/octet-stream"}:
+        return False
+    return content.startswith(_IMAGE_SIGNATURES) or (
+        content[:4] == b"RIFF" and content[8:12] == b"WEBP"
+    )
 
 
 async def _load_maps(

@@ -18,6 +18,7 @@ from app.modules.runs.brief_visuals import (
     gallery_urls,
     image_host_allowed,
     image_urls,
+    looks_like_image,
     render_chart,
 )
 from app.modules.runs.schemas import (
@@ -294,6 +295,16 @@ def test_image_urls_keep_gallery_photos_off_the_evidence_cards() -> None:
         "https://dl.spotteron.com/m/s/kerb.jpg",
         "https://dl.spotteron.com/m/s/extra.jpg",
     ]
+
+
+def test_spotteron_photos_without_a_content_type_are_kept() -> None:
+    jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 16
+
+    assert looks_like_image("", jpeg)
+    assert looks_like_image("application/octet-stream", jpeg)
+    assert looks_like_image("image/jpeg; charset=binary", b"")
+    assert not looks_like_image("", b"<html>not a photo</html>")
+    assert not looks_like_image("text/html", jpeg)
 
 
 def test_remote_image_hosts_are_limited() -> None:
