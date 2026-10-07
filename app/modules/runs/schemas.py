@@ -200,6 +200,22 @@ class JoinRunRequest(BaseModel):
     whatsapp_number: str = Field(min_length=5, max_length=255)
 
 
+class AircastSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    sensor_package_names: list[str] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def unique_sensors(self):
+        if len(set(self.sensor_package_names)) != len(self.sensor_package_names):
+            raise ValueError("sensor_package_names must not contain duplicates")
+        return self
+
+
+class AircastSyncOut(BaseModel):
+    devices: int
+
+
 class AssignableSensorOut(BaseModel):
     sensor_package_name: str
     hub_id: int | None

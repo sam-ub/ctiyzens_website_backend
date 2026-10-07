@@ -47,6 +47,7 @@ async def create_project(
     project = Project(
         name=data.name,
         description=data.description,
+        objectives=data.objectives or None,
         start_date=data.start_date,
         end_date=data.end_date,
         status=data.status,
@@ -54,7 +55,17 @@ async def create_project(
         hubs=hubs,
     )
 
-    project.stages = [
+    project.stages = _stage_rows(data)
+
+    project.partners = [ProjectPartner(partner=partner) for partner in partners]
+
+    db.add(project)
+    await db.flush()
+    return project
+
+
+def _stage_rows(data: ProjectCreate) -> list[ProjectStage]:
+    return [
         ProjectStage(
             name=stage.name,
             description=stage.description,
@@ -77,9 +88,28 @@ async def create_project(
         for stage_position, stage in enumerate(data.stages, start=1)
     ]
 
-    project.partners = [ProjectPartner(partner=partner) for partner in partners]
 
-    db.add(project)
+async def update_project(
+    db: AsyncSession,
+    project: Project,
+    data: ProjectCreate,
+    hubs: list[Hub],
+    partners: list[Partner],
+) -> Project:
+    """Replace the editable project fields. Linked runs stay attached."""
+
+    project.name = data.name
+    project.description = data.description
+    project.objectives = data.objectives or None
+    project.start_date = data.start_date
+    project.end_date = data.end_date
+    project.status = data.status
+    project.hubs = hubs
+    project.stages.clear()
+    project.partners.clear()
+    await db.flush()
+    project.stages = _stage_rows(data)
+    project.partners = [ProjectPartner(partner=partner) for partner in partners]
     await db.flush()
     return project
 

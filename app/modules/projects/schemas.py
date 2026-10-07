@@ -58,6 +58,7 @@ class ProjectCreate(StrictSchema):
     hub_ids: list[int] = Field(min_length=1, max_length=50)
     stages: list[ProjectStageCreate] = Field(min_length=1, max_length=100)
     partner_ids: list[int] = Field(default_factory=list, max_length=100)
+    objectives: list[str] = Field(default_factory=list, max_length=30)
 
     @model_validator(mode="after")
     def validate_project(self):
@@ -67,6 +68,11 @@ class ProjectCreate(StrictSchema):
             raise ValueError("hub_ids must not contain duplicates")
         if len(set(self.partner_ids)) != len(self.partner_ids):
             raise ValueError("partner_ids must not contain duplicates")
+
+        cleaned_objectives = [item.strip() for item in self.objectives if item.strip()]
+        if any(len(item) > 500 for item in cleaned_objectives):
+            raise ValueError("each objective must be 500 characters or fewer")
+        self.objectives = cleaned_objectives
 
         for stage in self.stages:
             if stage.start_date and stage.start_date < self.start_date:
@@ -131,6 +137,7 @@ class ProjectOut(BaseModel):
     created_by_id: int
     created_at: datetime
     updated_at: datetime
+    objectives: list[str]
     hubs: list[HubReferenceOut]
     stages: list[ProjectStageOut]
     activations: list[ProjectActivationOut]

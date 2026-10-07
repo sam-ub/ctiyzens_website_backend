@@ -26,7 +26,7 @@ from fastapi import (
 )
 
 from app.core.deps import CurrentUser, DbSession, OptionalCurrentUser, require_role
-from app.models.user import User
+from app.models.user import Role, User
 from app.modules.rbac.permissions import BRIEF_GENERATOR_ROLES
 from app.modules.runs import service
 from app.modules.runs.google_route_import import (
@@ -35,6 +35,8 @@ from app.modules.runs.google_route_import import (
     import_google_route,
 )
 from app.modules.runs.schemas import (
+    AircastSyncOut,
+    AircastSyncRequest,
     AssignableSensorOut,
     BookingOut,
     BriefDraftOut,
@@ -191,6 +193,27 @@ async def update_run(
 async def delete_run(run_id: int, db: DbSession, current_user: CurrentUser):
     await service.delete_run(db, run_id, current_user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{run_id}/aircast-sync",
+    response_model=AircastSyncOut,
+    dependencies=[Depends(require_role(Role.ADMIN))],
+)
+async def pull_aircast_data(
+    run_id: int,
+    data: AircastSyncRequest,
+    db: DbSession,
+    background_tasks: BackgroundTasks,
+):
+    """Queue a pull of the selected sensors for this run's date.
+
+    The sync call runs after this response. Each device pair is
+    [sensor_package_name, run id]. The date and run id come from the stored
+    run, not from the request body.
+    """
+
+    return await service.pull_aircast_data(db, run_id, data, background_tasks)
 
 
 @router.post("/{run_id}/approve", response_model=RunDecisionOut)

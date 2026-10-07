@@ -42,3 +42,13 @@ async def get_project(project_id: int, db: DbSession):
 @router.post("", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
 async def create_project(data: ProjectCreate, db: DbSession, creator: ProjectCreator):
     return await service.create_project(db, data, creator)
+
+
+@router.put("/{project_id}", response_model=ProjectOut)
+async def update_project(
+    project_id: int,
+    data: ProjectCreate,
+    db: DbSession,
+    _editor: ProjectCreator,
+):
+    return await service.update_project(db, project_id, data)

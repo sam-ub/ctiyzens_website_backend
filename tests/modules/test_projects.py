@@ -44,6 +44,16 @@ def test_project_contract_accepts_a_project_without_runs() -> None:
     assert "partners" not in ProjectCreate.model_fields
     assert len(project.stages[0].pictures) == 1
     assert project.stages[0].report_filename == "mobilisation.pdf"
+    assert project.objectives == []
+
+
+def test_project_contract_keeps_objectives_in_order_and_drops_blanks() -> None:
+    payload = project_payload()
+    payload["objectives"] = ["  Cut roadside PM2.5  ", "   ", "Train 40 youth sensors"]
+
+    project = ProjectCreate.model_validate(payload)
+
+    assert project.objectives == ["Cut roadside PM2.5", "Train 40 youth sensors"]
 
 
 def test_project_contract_rejects_duplicate_hubs() -> None:
@@ -115,3 +125,4 @@ async def test_project_creation_does_not_create_runs() -> None:
     assert project.stages[0].report_url == "https://cdn.example.test/mobilisation.pdf"
     assert len(project.stages[0].pictures) == 1
     assert project.partners[0].partner is partner
+    assert project.objectives is None

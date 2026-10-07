@@ -18,9 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import (
+    AppError,
     ConflictError,
     NotFoundError,
     PermissionDeniedError,
+    ServiceUnavailableError,
     UnauthorizedError,
 )
 from app.models.run import Run, RunBooking, RunInvitation, RunSensorAssignment
@@ -30,6 +32,8 @@ from app.modules.notifications import service as notification_service
 from app.modules.runs import brief_facts, brief_llm, brief_pptx, repository
 from app.modules.runs.schemas import (
     AirQualityFacts,
+    AircastSyncOut,
+    AircastSyncRequest,
     AssignableSensorOut,
     BookingOut,
     BriefDraftOut,
@@ -61,6 +65,7 @@ from app.modules.runs.schemas import (
 )
 from app.modules.runs.slugs import slug_base
 from app.tasks.email import send_run_invitation_email, send_run_joined_email
+from app.tasks.aircast import sync_aircast_devices
 from app.tasks.spotteron import publish_run_to_spotteron
 
 logger = logging.getLogger(__name__)
@@ -296,6 +301,37 @@ async def get_run_by_slug(
         is_joined=is_joined,
         expose_whatsapp=is_joined,
     )
+
+
+async def pull_aircast_data(
+    db: AsyncSession,
+    run_id: int,
+    data: AircastSyncRequest,
+    background_tasks: BackgroundTasks,
+) -> AircastSyncOut:
+    if not settings.AIRCAST_SYNC_TOKEN.strip() or not settings.AIRCAST_SYNC_URL.strip():
+        raise ServiceUnavailableError("AirCast sync is not configured.")
+
+    run = await repository.get_run(db, run_id)
+    if run is None:
+        raise NotFoundError("Run not found.")
+    if run.date is None:
+        raise AppError("This run has no date to sync.")
+
+    names = data.sensor_package_names
+    sensors = await repository.get_working_sensors(db, names)
+    found = {sensor.sensor_package_name for sensor in sensors}
+    missing = [name for name in names if name not in found]
+    if missing:
+        raise NotFoundError(f"Sensors not found: {', '.join(missing)}.")
+
+    background_tasks.add_task(
+        sync_aircast_devices,
+        run.id,
+        run.date.isoformat(),
+        names,
+    )
+    return AircastSyncOut(devices=len(names))
 
 
 async def list_assignable_sensors(
