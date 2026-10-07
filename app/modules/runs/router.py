@@ -86,9 +86,9 @@ async def list_runs(
     upcoming: bool = Query(
         default=True,
         description=(
-            "Only runs dated today or later, which is what the sign-up feed "
-            "wants. Set false to include completed runs, as the data portal "
-            "archive does."
+            "Only runs dated after today (UTC). A run becomes past at 00:00 UTC "
+            "on its own date, so that day is already in the archive. Set false "
+            "to include completed runs, as the data portal does."
         ),
     ),
 ):

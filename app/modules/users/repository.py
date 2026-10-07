@@ -66,7 +66,7 @@ async def count_upcoming_runs(db: AsyncSession, hub_id: int | None = None) -> in
     query = select(func.count(Run.id)).where(
         Run.cct_status.in_(PUBLISHED_STATUSES),
         Run.date.is_not(None),
-        Run.date >= datetime.datetime.now(datetime.UTC).date(),
+        Run.date > datetime.datetime.now(datetime.UTC).date(),
     )
     if hub_id is not None:
         query = query.where(Run.hub_ref_id == hub_id)
