@@ -392,6 +392,7 @@ class SensorReadingPoint(BaseModel):
 class SensorFacts(BaseModel):
     session_id: int
     name: str
+    sensor_package_name: str | None = None
     readings_count: int = 0
     duration_minutes: int | None = None
     mean_pm2_5: float | None = None
@@ -467,6 +468,8 @@ class HeatSensorFacts(BaseModel):
     min_temperature: float | None = None
     max_temperature: float | None = None
     mean_humidity: float | None = None
+    min_humidity: float | None = None
+    max_humidity: float | None = None
 
 
 class HeatFacts(BaseModel):
@@ -477,6 +480,8 @@ class HeatFacts(BaseModel):
     min_temperature: float | None = None
     max_temperature: float | None = None
     mean_humidity: float | None = None
+    min_humidity: float | None = None
+    max_humidity: float | None = None
     has_data: bool = False
 
 

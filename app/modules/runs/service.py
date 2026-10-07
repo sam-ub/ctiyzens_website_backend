@@ -10,9 +10,7 @@ import secrets
 from collections import Counter, defaultdict
 from itertools import pairwise
 
-import httpx
 from fastapi import BackgroundTasks
-from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,7 +27,13 @@ from app.models.run import Run, RunBooking, RunInvitation, RunSensorAssignment
 from app.models.user import Role, User
 from app.modules.media import s3
 from app.modules.notifications import service as notification_service
-from app.modules.runs import brief_facts, brief_llm, brief_pptx, repository
+from app.modules.runs import (
+    brief_facts,
+    brief_llm,
+    brief_pptx,
+    brief_visuals,
+    repository,
+)
 from app.modules.runs.heat import summarise_heat
 from app.modules.runs.schemas import (
     AirQualityFacts,
@@ -1056,6 +1060,7 @@ def _air_quality_facts(
             SensorFacts(
                 session_id=session.id,
                 name=label or session.title or f"Sensor {len(sensor_facts) + 1}",
+                sensor_package_name=session.sensor_package_name,
                 readings_count=count,
                 duration_minutes=sensor_duration,
                 mean_pm2_5=rounded_mean,
@@ -1231,52 +1236,12 @@ async def draft_brief(db: AsyncSession, run_id: int) -> BriefDraftOut:
     return BriefDraftOut(facts=facts, narrative=narrative)
 
 
-async def _cover_image(url: str | None) -> bytes | None:
-    """Read the run's own image straight from S3, skipping the media redirect."""
-    object_key = s3.run_image_key_from_url(url)
-    if object_key is None:
-        return None
-    try:
-        return await run_in_threadpool(s3.fetch_run_image, object_key)
-    except (ValueError, s3.S3ConfigurationError, s3.S3DownloadError):
-        logger.warning(
-            "Could not read the run image for the brief cover", exc_info=True
-        )
-        return None
-
-
 async def export_brief(
     db: AsyncSession,
     run_id: int,
     narrative: BriefNarrative,
 ) -> tuple[bytes, str]:
     facts = await get_brief_facts(db, run_id)
-    cover_image = await _cover_image(facts.run_image)
-    observation_images: list[bytes] = []
-    safe_urls = [
-        url
-        for url in facts.observations.photo_urls[:4]
-        if url.startswith("https://dl.spotteron.com/")
-    ]
-    if safe_urls:
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
-            for url in safe_urls:
-                try:
-                    response = await client.get(url)
-                    content_type = response.headers.get("content-type", "")
-                    if (
-                        response.is_success
-                        and content_type.startswith("image/")
-                        and len(response.content) <= 8_000_000
-                    ):
-                        observation_images.append(response.content)
-                except httpx.HTTPError:
-                    # Photos support the evidence but must never block export.
-                    continue
-    payload = brief_pptx.build_pptx(
-        facts,
-        narrative,
-        observation_images=observation_images,
-        cover_image=cover_image,
-    )
+    images, maps = await brief_visuals.load_assets(facts)
+    payload = brief_pptx.build_pptx(facts, narrative, images=images, maps=maps)
     return payload, brief_pptx.filename_for(facts)

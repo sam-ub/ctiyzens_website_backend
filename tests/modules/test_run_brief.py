@@ -1,9 +1,25 @@
 import datetime
+import io
 from types import SimpleNamespace
 
-from app.modules.runs.brief_facts import aqi_band, highlights, parse_pg_text_array, rounded
+from pptx import Presentation
+from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+from app.modules.runs.brief_facts import (
+    aqi_band,
+    highlights,
+    parse_pg_text_array,
+    rounded,
+)
 from app.modules.runs.brief_llm import _extract_text
 from app.modules.runs.brief_pptx import build_pptx, filename_for
+from app.modules.runs.brief_visuals import (
+    compose_map,
+    gallery_urls,
+    image_host_allowed,
+    image_urls,
+    render_chart,
+)
 from app.modules.runs.schemas import (
     AirQualityFacts,
     BriefFactsOut,
@@ -175,8 +191,8 @@ def _facts() -> BriefFactsOut:
     )
 
 
-def test_pptx_export_is_a_powerpoint_file() -> None:
-    narrative = BriefNarrative(
+def _narrative() -> BriefNarrative:
+    return BriefNarrative(
         headline="Traffic pollution peaked at the junction.",
         what_we_did="Young Cityzens ran a monitoring loop along Lekki.",
         findings=["Mean PM2.5 sat in the moderate band.", "The peak sat at a junction."],
@@ -185,8 +201,103 @@ def test_pptx_export_is_a_powerpoint_file() -> None:
         ask="Join a follow-up walk with the local transport office.",
     )
 
-    payload = build_pptx(_facts(), narrative)
+
+def _deck_text(payload: bytes) -> str:
+    presentation = Presentation(io.BytesIO(payload))
+    chunks: list[str] = []
+    for slide in presentation.slides:
+        for shape in slide.shapes:
+            if shape.has_text_frame:
+                chunks.append(shape.text_frame.text)
+    return "\n".join(chunks)
+
+
+def test_pptx_export_is_a_powerpoint_file() -> None:
+    payload = build_pptx(_facts(), _narrative())
 
     assert payload[:2] == b"PK"
     assert filename_for(_facts()).endswith(".pptx")
     assert "42" in filename_for(_facts())
+
+
+def test_pptx_follows_the_on_screen_sections() -> None:
+    payload = build_pptx(_facts(), _narrative())
+    text = _deck_text(payload)
+
+    assert "CITYZENS INSIGHT BRIEF" in text
+    assert "Lekki clean air morning" in text
+    assert "Introduction to the run" in text
+    assert "Methodology" in text
+    assert "Air-quality evidence" in text
+    assert "What people observed" in text
+    assert "What is working" in text
+    assert "What needs attention" in text
+    assert "Summary and recommendations" in text
+    assert "Join a follow-up walk with the local transport office." in text
+    presentation = Presentation(io.BytesIO(payload))
+    pictures = [
+        shape
+        for slide in presentation.slides
+        for shape in slide.shapes
+        if shape.shape_type == MSO_SHAPE_TYPE.PICTURE
+    ]
+    # Navy cover, plus the sensor chart. No coordinates, so the map is a placeholder.
+    assert len(pictures) >= 2
+
+
+def test_pptx_embeds_a_route_map_and_observation_photo() -> None:
+    facts = _facts()
+    facts.air_quality.sensors[0].readings[0].latitude = 6.45
+    facts.air_quality.sensors[0].readings[0].longitude = 3.47
+    facts.air_quality.sensors[0].readings[1].latitude = 6.47
+    facts.air_quality.sensors[0].readings[1].longitude = 3.50
+    facts.observations.positive_highlights[0].image_url = "https://dl.spotteron.com/m/s/shade.jpg"
+    photo = render_chart(facts.air_quality.sensors[0].readings)
+    assert photo is not None
+    route = compose_map(facts.air_quality.sensors[0].readings, tiles={})
+    assert route is not None and route.startswith(b"\x89PNG")
+
+    payload = build_pptx(
+        facts,
+        _narrative(),
+        images={"https://dl.spotteron.com/m/s/shade.jpg": photo},
+        maps={1: route},
+    )
+    presentation = Presentation(io.BytesIO(payload))
+    pictures = [
+        shape
+        for slide in presentation.slides
+        for shape in slide.shapes
+        if shape.shape_type == MSO_SHAPE_TYPE.PICTURE
+    ]
+    assert len(pictures) >= 4
+    assert "SHADE" in _deck_text(payload)
+
+
+def test_image_urls_keep_gallery_photos_off_the_evidence_cards() -> None:
+    facts = _facts()
+    facts.run_image = "https://cdn.example/run.jpg"
+    facts.observations.positive_highlights[0].image_url = "https://dl.spotteron.com/m/s/shade.jpg"
+    facts.observations.photo_urls = [
+        "https://dl.spotteron.com/m/s/shade.jpg",
+        "https://dl.spotteron.com/m/s/kerb.jpg",
+        "https://dl.spotteron.com/m/s/extra.jpg",
+    ]
+
+    assert image_urls(facts) == [
+        "https://cdn.example/run.jpg",
+        "https://dl.spotteron.com/m/s/shade.jpg",
+        "https://dl.spotteron.com/m/s/kerb.jpg",
+        "https://dl.spotteron.com/m/s/extra.jpg",
+    ]
+    assert gallery_urls(facts) == [
+        "https://dl.spotteron.com/m/s/kerb.jpg",
+        "https://dl.spotteron.com/m/s/extra.jpg",
+    ]
+
+
+def test_remote_image_hosts_are_limited() -> None:
+    assert image_host_allowed("https://dl.spotteron.com/m/s/a.jpg", initial=True)
+    assert not image_host_allowed("http://dl.spotteron.com/m/s/a.jpg", initial=True)
+    assert not image_host_allowed("https://169.254.169.254/latest", initial=True)
+    assert not image_host_allowed("https://localhost/secret.png", initial=False)

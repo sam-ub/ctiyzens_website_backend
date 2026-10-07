@@ -41,6 +41,8 @@ def summarise_heat(rows: list[HeatSample]) -> HeatFacts:
                 min_temperature=round(min(temperatures), 1),
                 max_temperature=round(max(temperatures), 1),
                 mean_humidity=_mean(humidities),
+                min_humidity=round(min(humidities), 1),
+                max_humidity=round(max(humidities), 1),
             )
         )
 
@@ -54,5 +56,7 @@ def summarise_heat(rows: list[HeatSample]) -> HeatFacts:
         min_temperature=round(min(temperatures), 1),
         max_temperature=round(max(temperatures), 1),
         mean_humidity=_mean(humidities),
+        min_humidity=round(min(humidities), 1),
+        max_humidity=round(max(humidities), 1),
         has_data=True,
     )
