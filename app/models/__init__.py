@@ -7,6 +7,7 @@ from app.models.aircast import (
     DeviceReportStatus,
 )
 from app.models.feedback import Feedback
+from app.models.heat import HeatReading
 from app.models.hub import Hub
 from app.models.notification import Notification
 from app.models.project import (
@@ -31,6 +32,7 @@ __all__ = [
     "DeviceCondition",
     "DeviceReportStatus",
     "Feedback",
+    "HeatReading",
     "Hub",
     "Notification",
     "Partner",

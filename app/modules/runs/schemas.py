@@ -424,6 +424,68 @@ class ObservationHighlight(BaseModel):
     spotted_at: datetime.datetime | None = None
 
 
+class HeatPointIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    recorded_at: datetime.datetime
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    temperature: float
+    humidity: float
+
+    @field_validator("recorded_at")
+    @classmethod
+    def store_wall_clock(cls, value: datetime.datetime) -> datetime.datetime:
+        if value.tzinfo is not None:
+            return value.replace(tzinfo=None)
+        return value
+
+
+class HeatUploadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    sensor_package_name: str = Field(min_length=1, max_length=255)
+    points: list[HeatPointIn] = Field(min_length=1, max_length=20_000)
+
+
+class HeatPointOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    sensor_package_name: str
+    latitude: float
+    longitude: float
+    temperature: float
+    humidity: float
+    recorded_at: datetime.datetime
+
+
+class HeatSensorFacts(BaseModel):
+    sensor_package_name: str
+    readings_count: int = 0
+    mean_temperature: float | None = None
+    min_temperature: float | None = None
+    max_temperature: float | None = None
+    mean_humidity: float | None = None
+
+
+class HeatFacts(BaseModel):
+    readings_count: int = 0
+    sensor_count: int = 0
+    sensors: list[HeatSensorFacts] = Field(default_factory=list)
+    mean_temperature: float | None = None
+    min_temperature: float | None = None
+    max_temperature: float | None = None
+    mean_humidity: float | None = None
+    has_data: bool = False
+
+
+class HeatReadingsOut(BaseModel):
+    run_id: int
+    summary: HeatFacts
+    points: list[HeatPointOut]
+
+
 class ObservationFacts(BaseModel):
     total: int = 0
     positive_tags: list[TagCount] = Field(default_factory=list)
@@ -453,6 +515,7 @@ class BriefFactsOut(BaseModel):
     participant_count: int = 0
     air_quality: AirQualityFacts
     observations: ObservationFacts
+    heat: HeatFacts = Field(default_factory=HeatFacts)
 
 
 class BriefNarrative(BaseModel):

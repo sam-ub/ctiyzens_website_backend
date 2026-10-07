@@ -13,6 +13,7 @@ from app.models.aircast import (
     AircastSessionMeasurement,
     DeviceCondition,
 )
+from app.models.heat import HeatReading
 from app.models.hub import Hub
 from app.models.project import Project
 from app.models.run import Run, RunBooking, RunInvitation
@@ -564,3 +565,45 @@ async def peak_measurement_for_sessions(
         .limit(1)
     )
     return result.scalar_one_or_none()
+
+
+async def list_heat_for_run(db: AsyncSession, run_id: int) -> list[HeatReading]:
+    result = await db.execute(
+        select(HeatReading)
+        .where(HeatReading.run_id == run_id)
+        .order_by(HeatReading.recorded_at.asc(), HeatReading.id.asc())
+    )
+    return list(result.scalars().all())
+
+
+async def replace_heat_for_sensor(
+    db: AsyncSession,
+    run_id: int,
+    sensor_package_name: str,
+    points: list[dict],
+) -> list[HeatReading]:
+    """Replace heat rows for one AirBeam. Other sensors on the run stay."""
+
+    await db.execute(
+        delete(HeatReading).where(
+            HeatReading.run_id == run_id,
+            HeatReading.sensor_package_name == sensor_package_name,
+        )
+    )
+    rows = [
+        HeatReading(
+            run_id=run_id,
+            sensor_package_name=sensor_package_name,
+            latitude=point["latitude"],
+            longitude=point["longitude"],
+            temperature=point["temperature"],
+            humidity=point["humidity"],
+            recorded_at=point["recorded_at"],
+        )
+        for point in points
+    ]
+    db.add_all(rows)
+    await db.commit()
+    for row in rows:
+        await db.refresh(row)
+    return rows
