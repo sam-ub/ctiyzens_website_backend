@@ -51,7 +51,7 @@ async def list_runs(
     if filters.upcoming:
         query = query.where(
             Run.date.is_not(None),
-            Run.date >= datetime.datetime.now(datetime.UTC).date(),
+            Run.date > datetime.datetime.now(datetime.UTC).date(),
         )
     if filters.hub_id is not None:
         query = query.where(Run.hub_ref_id == filters.hub_id)
@@ -75,7 +75,7 @@ async def list_runs(
             if staff_hub_id is not None
             else attended
         )
-    # The sign-up feed reads forwards from today; an archive reads backwards
+    # The sign-up feed reads forwards from tomorrow; an archive reads backwards
     # from the most recent run, so the newest work is what a caller sees first.
     order = (
         (Run.date.asc(), Run.starting_time.asc().nulls_last(), Run.id)

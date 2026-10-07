@@ -222,7 +222,7 @@ def _is_upcoming_published(run: Run) -> bool:
     return (
         run.cct_status in repository.PUBLISHED_STATUSES
         and run.date is not None
-        and run.date >= datetime.datetime.now(datetime.UTC).date()
+        and run.date > datetime.datetime.now(datetime.UTC).date()
     )
 
 
