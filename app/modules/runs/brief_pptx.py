@@ -251,6 +251,29 @@ def build_pptx(
         summary_run.font.color.rgb = NAVY
         _add_sensor_chart(sensor_slide, sensor)
 
+    if facts.heat.has_data:
+        heat = facts.heat
+        heat_slide = presentation.slides.add_slide(blank)
+        _add_title(heat_slide, "Heat along the route", "Paired with the AirBeam sensors")
+        _add_body(
+            heat_slide,
+            [
+                f"Heat points: {heat.readings_count:,}",
+                f"Mean temperature: {heat.mean_temperature} °C",
+                f"Temperature range: {heat.min_temperature} – {heat.max_temperature} °C",
+                f"Mean humidity: {heat.mean_humidity}%",
+                "",
+                "By paired AirBeam:",
+                *[
+                    (
+                        f"• {sensor.sensor_package_name}: {sensor.readings_count:,} points, "
+                        f"mean {sensor.mean_temperature} °C, humidity {sensor.mean_humidity}%"
+                    )
+                    for sensor in heat.sensors
+                ],
+            ],
+        )
+
     noticed = presentation.slides.add_slide(blank)
     _add_title(noticed, "What people observed", "Mobile app evidence")
     observation_images = observation_images or []

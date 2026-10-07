@@ -43,6 +43,8 @@ from app.modules.runs.schemas import (
     BriefFactsOut,
     BriefNarrative,
     GoogleRouteImportOut,
+    HeatReadingsOut,
+    HeatUploadRequest,
     GoogleRouteImportRequest,
     InvitationAcceptRequest,
     InvitationCreated,
@@ -327,6 +329,22 @@ async def get_run_readings(
     return await service.get_run_readings(
         db, run_id, limit=limit, offset=offset, per_session=per_session
     )
+
+
+@router.get("/{run_id}/heat", response_model=HeatReadingsOut)
+async def get_heat_data(run_id: int, db: DbSession):
+    return await service.get_heat_data(db, run_id)
+
+
+@router.put(
+    "/{run_id}/heat",
+    response_model=HeatReadingsOut,
+    dependencies=[Depends(require_role(Role.ADMIN))],
+)
+async def upload_heat_data(run_id: int, data: HeatUploadRequest, db: DbSession):
+    """Replace heat points for this run and AirBeam. Other AirBeams stay."""
+
+    return await service.upload_heat_data(db, run_id, data)
 
 
 @router.get("/{run_id}/observations", response_model=RunObservationsOut)

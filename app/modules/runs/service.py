@@ -30,6 +30,7 @@ from app.models.user import Role, User
 from app.modules.media import s3
 from app.modules.notifications import service as notification_service
 from app.modules.runs import brief_facts, brief_llm, brief_pptx, repository
+from app.modules.runs.heat import summarise_heat
 from app.modules.runs.schemas import (
     AirQualityFacts,
     AircastSyncOut,
@@ -40,6 +41,9 @@ from app.modules.runs.schemas import (
     BriefFactsOut,
     BriefNarrative,
     DeviceOut,
+    HeatPointOut,
+    HeatReadingsOut,
+    HeatUploadRequest,
     InvitationAcceptRequest,
     InvitationCreated,
     InvitationDetails,
@@ -1188,7 +1192,37 @@ async def get_brief_facts(db: AsyncSession, run_id: int) -> BriefFactsOut:
             sampled_measurements,
         ),
         observations=_observation_facts(observations, observations_total),
+        heat=summarise_heat(await repository.list_heat_for_run(db, run.id)),
     )
+
+
+async def get_heat_data(db: AsyncSession, run_id: int) -> HeatReadingsOut:
+    run = await repository.get_run(db, run_id)
+    if run is None:
+        raise NotFoundError("Run not found.")
+    rows = await repository.list_heat_for_run(db, run_id)
+    return HeatReadingsOut(
+        run_id=run.id,
+        summary=summarise_heat(rows),
+        points=[HeatPointOut.model_validate(row) for row in rows],
+    )
+
+
+async def upload_heat_data(
+    db: AsyncSession,
+    run_id: int,
+    data: HeatUploadRequest,
+) -> HeatReadingsOut:
+    run = await repository.get_run(db, run_id)
+    if run is None:
+        raise NotFoundError("Run not found.")
+    await repository.replace_heat_for_sensor(
+        db,
+        run.id,
+        data.sensor_package_name,
+        [point.model_dump() for point in data.points],
+    )
+    return await get_heat_data(db, run.id)
 
 
 async def draft_brief(db: AsyncSession, run_id: int) -> BriefDraftOut:
