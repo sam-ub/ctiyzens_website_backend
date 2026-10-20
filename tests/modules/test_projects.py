@@ -44,6 +44,7 @@ def test_project_contract_accepts_a_project_without_runs() -> None:
     assert "partners" not in ProjectCreate.model_fields
     assert len(project.stages[0].pictures) == 1
     assert project.stages[0].report_filename == "mobilisation.pdf"
+    assert project.stages[0].participant_count is None
     assert project.objectives == []
 
 
@@ -98,7 +99,9 @@ class FakeSession:
 
 @pytest.mark.asyncio
 async def test_project_creation_does_not_create_runs() -> None:
-    data = ProjectCreate.model_validate(project_payload())
+    payload = project_payload()
+    payload["stages"][0]["participant_count"] = 40
+    data = ProjectCreate.model_validate(payload)
     creator = User(
         id=42,
         first_name="Project",
@@ -123,6 +126,7 @@ async def test_project_creation_does_not_create_runs() -> None:
     assert db.flushed is True
     assert project.activations == []
     assert project.stages[0].report_url == "https://cdn.example.test/mobilisation.pdf"
+    assert project.stages[0].participant_count == 40
     assert len(project.stages[0].pictures) == 1
     assert project.partners[0].partner is partner
     assert project.objectives is None

@@ -73,6 +73,7 @@ def _stage_rows(data: ProjectCreate) -> list[ProjectStage]:
             status=stage.status,
             start_date=stage.start_date,
             end_date=stage.end_date,
+            participant_count=stage.participant_count,
             report_url=stage.report_url,
             report_filename=stage.report_filename,
             pictures=[

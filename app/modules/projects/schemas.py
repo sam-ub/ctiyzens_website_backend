@@ -38,6 +38,7 @@ class ProjectStageCreate(StrictSchema):
     status: ProjectStageStatus = ProjectStageStatus.UPCOMING
     start_date: Date | None = None
     end_date: Date | None = None
+    participant_count: int | None = Field(default=None, ge=0, le=1_000_000)
     pictures: list[StagePictureCreate] = Field(default_factory=list, max_length=20)
     report_url: str | None = Field(default=None, max_length=2048)
     report_filename: str | None = Field(default=None, max_length=255)
@@ -105,6 +106,7 @@ class ProjectStageOut(BaseModel):
     status: ProjectStageStatus
     start_date: Date | None
     end_date: Date | None
+    participant_count: int | None
     pictures: list[StagePictureOut]
     report_url: str | None
     report_filename: str | None

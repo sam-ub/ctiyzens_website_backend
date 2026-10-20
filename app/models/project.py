@@ -134,6 +134,10 @@ class ProjectStage(Base):
             "end_date IS NULL OR start_date IS NULL OR end_date >= start_date",
             name="period",
         ),
+        CheckConstraint(
+            "participant_count IS NULL OR participant_count >= 0",
+            name="participant_count_non_negative",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -159,6 +163,7 @@ class ProjectStage(Base):
     )
     start_date: Mapped[datetime.date | None] = mapped_column(Date)
     end_date: Mapped[datetime.date | None] = mapped_column(Date)
+    participant_count: Mapped[int | None] = mapped_column(Integer)
     report_url: Mapped[str | None] = mapped_column(Text)
     report_filename: Mapped[str | None] = mapped_column(String(255))
 
