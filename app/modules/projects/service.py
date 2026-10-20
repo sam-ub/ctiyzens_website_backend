@@ -49,6 +49,7 @@ def _project_out(project: Project) -> ProjectOut:
                 status=ProjectStageStatus(stage.status),
                 start_date=stage.start_date,
                 end_date=stage.end_date,
+                participant_count=stage.participant_count,
                 pictures=[
                     StagePictureOut(
                         id=picture.id,
