@@ -193,7 +193,30 @@ class RunFilters(BaseModel):
     upcoming: bool = True
 
 
-class JoinRunRequest(BaseModel):
+#: Version of the participant consent text shown before joining a run. The
+#: text itself lives in the frontend translations (RunConsent.*); bump this
+#: whenever that text changes so stale clients are refused and each booking
+#: records exactly which wording the runner agreed to.
+RUN_CONSENT_VERSION = "2026-10-23"
+
+
+class RunConsentFields(BaseModel):
+    """Mandatory consent to photos, video and data use when booking a run."""
+
+    consent_accepted: Literal[True]
+    consent_version: str = Field(max_length=32)
+
+    @field_validator("consent_version")
+    @classmethod
+    def current_version(cls, value: str) -> str:
+        if value != RUN_CONSENT_VERSION:
+            raise ValueError(
+                "The consent terms have changed. Reload the page and agree to the current terms."
+            )
+        return value
+
+
+class JoinRunRequest(RunConsentFields):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     shirt_size: str | None = Field(default=None, min_length=1, max_length=10)
@@ -234,6 +257,8 @@ class BookingOut(BaseModel):
     runner_shirt_size: str | None
     email_address: str | None
     whatsapp_number: str | None
+    consent_version: str | None = None
+    consent_given_at: datetime.datetime | None = None
 
 
 class JoinRunOut(BaseModel):
@@ -282,7 +307,7 @@ class InvitationDetails(BaseModel):
     run: RunOut
 
 
-class InvitationAcceptRequest(BaseModel):
+class InvitationAcceptRequest(RunConsentFields):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     shirt_size: str | None = Field(default=None, min_length=1, max_length=10)

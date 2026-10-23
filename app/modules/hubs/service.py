@@ -119,8 +119,21 @@ async def _count(db: AsyncSession, statement) -> int:
     return int(await db.scalar(statement) or 0)
 
 
+#: hub_city values of the "No Hub in my city" stand-in rows (see fk_backfill).
+PLACEHOLDER_HUB_CITIES = ("none", "null", "other")
+
+
+def _is_real_hub():
+    city = func.lower(func.trim(Hub.hub_city))
+    return city.is_not(None) & (city != "") & city.not_in(PLACEHOLDER_HUB_CITIES)
+
+
 async def public_impact(db: AsyncSession) -> PublicImpactOut:
-    """Totals for the public homepage. Counts whole tables, not a user's view."""
+    """Totals for the public homepage. Counts whole tables, not a user's view.
+
+    The "No Hub in my city" placeholder is not a hub, so it is left out of the
+    hub and country counts.
+    """
     country = func.nullif(func.trim(Hub.country), "")
     return PublicImpactOut(
         air_quality_readings=await _count(
@@ -128,9 +141,12 @@ async def public_impact(db: AsyncSession) -> PublicImpactOut:
         ),
         registered_users=await _count(db, select(func.count()).select_from(User)),
         runs=await _count(db, select(func.count()).select_from(Run)),
-        hubs=await _count(db, select(func.count()).select_from(Hub)),
+        hubs=await _count(db, select(func.count()).select_from(Hub).where(_is_real_hub())),
         countries=await _count(
-            db, select(func.count(func.distinct(func.lower(country)))).where(country.is_not(None))
+            db,
+            select(func.count(func.distinct(func.lower(country)))).where(
+                country.is_not(None), _is_real_hub()
+            ),
         ),
     )
 

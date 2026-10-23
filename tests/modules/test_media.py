@@ -6,6 +6,8 @@ from pydantic import ValidationError
 from app.modules.media import s3
 from app.modules.media.schemas import (
     MAX_PROJECT_IMAGE_BYTES,
+    MAX_PROJECT_REPORT_BYTES,
+    PresignReportUploadRequest,
     PresignUploadRequest,
 )
 
@@ -82,6 +84,54 @@ def test_presigned_post_enforces_content_type_and_size(monkeypatch) -> None:
     assert result.file_url.startswith(
         "https://cityzens-test.s3.eu-west-1.amazonaws.com/staging/projects/"
     )
+
+
+def test_report_presigned_post_enforces_pdf_and_size(monkeypatch) -> None:
+    captured = {}
+
+    class FakeS3Client:
+        def generate_presigned_post(self, **kwargs):
+            captured.update(kwargs)
+            return {
+                "url": "https://uploads.example.test",
+                "fields": {"key": kwargs["Key"], "policy": "signed-policy"},
+            }
+
+    monkeypatch.setattr(s3, "get_s3_client", lambda: FakeS3Client())
+    monkeypatch.setattr(s3.settings, "FOLDER", "staging")
+    monkeypatch.setattr(s3.settings, "S3_BUCKET_NAME", "cityzens-test")
+    monkeypatch.setattr(s3.settings, "AWS_REGION", "eu-west-1")
+    monkeypatch.setattr(s3.settings, "MEDIA_CDN_URL", "")
+
+    result = s3.generate_project_report_upload(
+        PresignReportUploadRequest(
+            file_name="Final Report.PDF",
+            size_bytes=8_000_000,
+            project_name="Lagos Clean-Air Neighbourhoods",
+            stage_name="Community Mobilisation",
+            stage_position=2,
+        )
+    )
+
+    assert captured["Fields"]["Content-Type"] == "application/pdf"
+    assert {"Content-Type": "application/pdf"} in captured["Conditions"]
+    assert ["content-length-range", 1, MAX_PROJECT_REPORT_BYTES] in captured[
+        "Conditions"
+    ]
+    assert re.search(
+        r"^staging/projects/lagos-clean-air-neighbourhoods/stages/"
+        r"02-community-mobilisation/reports/[0-9a-f]{32}-final-report\.pdf$",
+        result.object_key,
+    )
+
+    with pytest.raises(ValidationError):
+        PresignReportUploadRequest(
+            file_name="huge.pdf",
+            size_bytes=MAX_PROJECT_REPORT_BYTES + 1,
+            project_name="p",
+            stage_name="s",
+            stage_position=1,
+        )
 
 
 def _jpeg_bytes() -> bytes:

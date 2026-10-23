@@ -27,6 +27,7 @@ from app.modules.media.schemas import (
     DeviceReportImageUploadResponse,
     FeedbackImageUploadRequest,
     FeedbackImageUploadResponse,
+    PresignReportUploadRequest,
     PresignUploadRequest,
     PresignUploadResponse,
     ProfileImageUploadRequest,
@@ -246,6 +247,68 @@ def store_project_image(
     )
 
 
+def build_project_report_key(
+    *,
+    project_name: str,
+    stage_name: str,
+    stage_position: int,
+    file_name: str,
+) -> str:
+    """Build a collision-safe report key beside the stage's photos."""
+
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    project = _slug(project_name, "project")
+    stage = _slug(stage_name, "stage")
+    stem = _slug(PurePosixPath(file_name.replace("\\", "/")).stem, "report")
+    return (
+        f"{root}/projects/{project}/stages/"
+        f"{stage_position:02d}-{stage}/reports/{uuid4().hex}-{stem}.pdf"
+    )
+
+
+def generate_project_report_upload(
+    data: PresignReportUploadRequest,
+) -> PresignUploadResponse:
+    """Return an S3 POST policy constrained to one PDF key and 15 MB.
+
+    Unlike store_project_report this can't sniff the %PDF header, but the
+    policy pins Content-Type, so S3 always serves the object as a PDF.
+    """
+
+    object_key = build_project_report_key(
+        project_name=data.project_name,
+        stage_name=data.stage_name,
+        stage_position=data.stage_position,
+        file_name=data.file_name,
+    )
+    try:
+        upload = get_s3_client().generate_presigned_post(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Fields={
+                "Content-Type": "application/pdf",
+                "Cache-Control": PROJECT_MEDIA_CACHE_CONTROL,
+            },
+            Conditions=[
+                {"Content-Type": "application/pdf"},
+                {"Cache-Control": PROJECT_MEDIA_CACHE_CONTROL},
+                ["content-length-range", 1, MAX_PROJECT_REPORT_BYTES],
+            ],
+            ExpiresIn=UPLOAD_EXPIRES_SECONDS,
+        )
+    except (BotoCoreError, ClientError, ValueError) as exc:
+        raise S3PresignError("Could not prepare the S3 upload.") from exc
+
+    stored_url = _object_url(object_key)
+    return PresignUploadResponse(
+        upload_url=upload["url"],
+        upload_fields=upload["fields"],
+        object_key=object_key,
+        file_url=public_project_media_url(stored_url) or stored_url,
+        expires_in=UPLOAD_EXPIRES_SECONDS,
+    )
+
+
 def store_project_report(
     *,
     project_name: str,
@@ -261,13 +324,11 @@ def store_project_report(
     if not content.startswith(b"%PDF"):
         raise ValueError("Report must be a PDF.")
 
-    root = _slug(settings.FOLDER.strip("/"), "staging")
-    project = _slug(project_name, "project")
-    stage = _slug(stage_name, "stage")
-    stem = _slug(PurePosixPath(file_name).stem, "report")
-    object_key = (
-        f"{root}/projects/{project}/stages/"
-        f"{stage_position:02d}-{stage}/reports/{uuid4().hex}-{stem}.pdf"
+    object_key = build_project_report_key(
+        project_name=project_name,
+        stage_name=stage_name,
+        stage_position=stage_position,
+        file_name=file_name,
     )
     try:
         get_s3_client().put_object(
@@ -275,7 +336,7 @@ def store_project_report(
             Key=object_key,
             Body=content,
             ContentType="application/pdf",
-            CacheControl="public, max-age=31536000, immutable",
+            CacheControl=PROJECT_MEDIA_CACHE_CONTROL,
         )
     except (BotoCoreError, ClientError) as exc:
         raise S3UploadError("Could not store the S3 object.") from exc

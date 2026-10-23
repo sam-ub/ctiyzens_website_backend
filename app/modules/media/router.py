@@ -32,6 +32,7 @@ from app.modules.media.schemas import (
     DeviceReportImageUploadResponse,
     FeedbackImageUploadRequest,
     FeedbackImageUploadResponse,
+    PresignReportUploadRequest,
     PresignUploadRequest,
     PresignUploadResponse,
     ProfileImageUploadRequest,
@@ -80,6 +81,27 @@ def presign_project_image_upload(
         ) from exc
     except s3.S3PresignError as exc:
         logger.exception("Could not generate S3 project-image upload policy")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Media upload service is unavailable.",
+        ) from exc
+
+
+@router.post("/presign-report-upload", response_model=PresignUploadResponse)
+def presign_project_report_upload(
+    data: PresignReportUploadRequest,
+    _uploader: ProjectMediaUploader,
+):
+    try:
+        return s3.generate_project_report_upload(data)
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Media uploads are not configured.",
+        ) from exc
+    except s3.S3PresignError as exc:
+        logger.exception("Could not generate S3 project-report upload policy")
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY,
             "Media upload service is unavailable.",

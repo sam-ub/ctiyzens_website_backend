@@ -5,7 +5,9 @@ import pytest
 from pydantic import ValidationError
 
 from app.modules.runs.schemas import (
+    RUN_CONSENT_VERSION,
     BookingOut,
+    InvitationAcceptRequest,
     JoinRunRequest,
     RunCreate,
     RunOut,
@@ -143,12 +145,42 @@ def test_booking_out_exposes_participant_contact_fields() -> None:
     assert booking.whatsapp_number == "+2348000000000"
 
 
+def consent() -> dict:
+    return {"consent_accepted": True, "consent_version": RUN_CONSENT_VERSION}
+
+
 def test_join_request_allows_runs_without_shirt_sizes() -> None:
     request = JoinRunRequest.model_validate(
-        {"whatsapp_number": "+66800000000"}
+        {"whatsapp_number": "+66800000000", **consent()}
     )
 
     assert request.shirt_size is None
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"consent_accepted": None, "consent_version": None},
+        {"consent_accepted": False},
+        {"consent_version": "2000-01-01"},
+    ],
+)
+def test_join_request_requires_current_consent(changes) -> None:
+    payload = {"whatsapp_number": "+66800000000", **consent(), **changes}
+    payload = {key: value for key, value in payload.items() if value is not None}
+
+    with pytest.raises(ValidationError):
+        JoinRunRequest.model_validate(payload)
+
+
+def test_invitation_accept_requires_consent() -> None:
+    with pytest.raises(ValidationError):
+        InvitationAcceptRequest.model_validate({"whatsapp_number": "+66800000000"})
+
+    accepted = InvitationAcceptRequest.model_validate(
+        {"whatsapp_number": "+66800000000", **consent()}
+    )
+    assert accepted.consent_version == RUN_CONSENT_VERSION
 
 
 def test_only_admin_and_hub_supervisor_can_delete_runs() -> None:
