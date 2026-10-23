@@ -38,6 +38,7 @@ from app.modules.media.schemas import (
 
 UPLOAD_EXPIRES_SECONDS = 15 * 60
 DOWNLOAD_EXPIRES_SECONDS = 60 * 60
+PROJECT_MEDIA_CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 #: Path segment of the API's stable run-image URL (``/media/run-images/<key>``).
 RUN_IMAGE_MARKER = "/media/run-images/"
@@ -157,9 +158,13 @@ def generate_project_image_upload(data: PresignUploadRequest) -> PresignUploadRe
         upload = get_s3_client().generate_presigned_post(
             Bucket=settings.S3_BUCKET_NAME,
             Key=object_key,
-            Fields={"Content-Type": data.content_type},
+            Fields={
+                "Content-Type": data.content_type,
+                "Cache-Control": PROJECT_MEDIA_CACHE_CONTROL,
+            },
             Conditions=[
                 {"Content-Type": data.content_type},
+                {"Cache-Control": PROJECT_MEDIA_CACHE_CONTROL},
                 ["content-length-range", 1, MAX_PROJECT_IMAGE_BYTES],
             ],
             ExpiresIn=UPLOAD_EXPIRES_SECONDS,
@@ -167,11 +172,12 @@ def generate_project_image_upload(data: PresignUploadRequest) -> PresignUploadRe
     except (BotoCoreError, ClientError, ValueError) as exc:
         raise S3PresignError("Could not prepare the S3 upload.") from exc
 
+    stored_url = _object_url(object_key)
     return PresignUploadResponse(
         upload_url=upload["url"],
         upload_fields=upload["fields"],
         object_key=object_key,
-        file_url=_object_url(object_key),
+        file_url=public_project_media_url(stored_url) or stored_url,
         expires_in=UPLOAD_EXPIRES_SECONDS,
     )
 
@@ -229,7 +235,7 @@ def store_project_image(
             Key=object_key,
             Body=resized,
             ContentType="image/jpeg",
-            CacheControl="public, max-age=31536000, immutable",
+            CacheControl=PROJECT_MEDIA_CACHE_CONTROL,
         )
     except (BotoCoreError, ClientError) as exc:
         raise S3UploadError("Could not store the S3 object.") from exc
