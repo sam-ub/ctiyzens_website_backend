@@ -64,11 +64,15 @@ def test_presigned_post_enforces_content_type_and_size(monkeypatch) -> None:
     monkeypatch.setattr(s3.settings, "FOLDER", "staging")
     monkeypatch.setattr(s3.settings, "S3_BUCKET_NAME", "cityzens-test")
     monkeypatch.setattr(s3.settings, "AWS_REGION", "eu-west-1")
+    monkeypatch.setattr(s3.settings, "MEDIA_CDN_URL", "")
 
     result = s3.generate_project_image_upload(upload_request())
 
     assert captured["Bucket"] == "cityzens-test"
-    assert captured["Fields"] == {"Content-Type": "image/jpeg"}
+    assert captured["Fields"] == {
+        "Content-Type": "image/jpeg",
+        "Cache-Control": s3.PROJECT_MEDIA_CACHE_CONTROL,
+    }
     assert ["content-length-range", 1, MAX_PROJECT_IMAGE_BYTES] in captured[
         "Conditions"
     ]
