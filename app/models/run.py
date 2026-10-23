@@ -209,6 +209,11 @@ class RunBooking(Base):
     run_id: Mapped[Optional[int]] = mapped_column(ForeignKey("runs._id"), nullable=True, index=True)
     runner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("user_profiles.id"), nullable=True, index=True)
 
+    # Photo/video/data consent the runner agreed to when booking. Null for
+    # bookings made before consent was required, or added by an organiser.
+    consent_version: Mapped[Optional[str]] = mapped_column(String(32))
+    consent_given_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(timezone=True))
+
     # WordPress/CCT bookkeeping carried over from the source site.
     cct_status: Mapped[Optional[str]] = mapped_column(String(255))
     cct_author_id: Mapped[Optional[int]] = mapped_column(Integer)

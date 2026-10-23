@@ -31,6 +31,16 @@ class PresignUploadRequest(BaseModel):
     stage_position: int = Field(ge=1, le=100)
 
 
+class PresignReportUploadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    file_name: str = Field(min_length=1, max_length=255)
+    size_bytes: int = Field(ge=1, le=MAX_PROJECT_REPORT_BYTES)
+    project_name: str = Field(min_length=1, max_length=255)
+    stage_name: str = Field(min_length=1, max_length=255)
+    stage_position: int = Field(ge=1, le=100)
+
+
 class PresignUploadResponse(BaseModel):
     upload_method: Literal["POST"] = "POST"
     upload_url: str

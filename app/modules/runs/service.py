@@ -657,6 +657,8 @@ async def join_run(
         run_leader_email_address=run.organiser_email_address,
         run_id=run.id,
         runner_id=user.id,
+        consent_version=data.consent_version,
+        consent_given_at=datetime.datetime.now(datetime.UTC),
     )
     db.add(booking)
     try:
@@ -905,6 +907,8 @@ async def accept_invitation(
         run_leader_email_address=invitation.run.organiser_email_address,
         run_id=invitation.run.id,
         runner_id=None,
+        consent_version=data.consent_version,
+        consent_given_at=datetime.datetime.now(datetime.UTC),
     )
     invitation.used_at = datetime.datetime.now(datetime.UTC)
     db.add(booking)
