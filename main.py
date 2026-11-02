@@ -39,6 +39,7 @@ from app.modules.hubs.router import router as hubs_router
 from app.modules.media.router import router as media_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.partners.router import router as partners_router
+from app.modules.places.router import router as places_router
 from app.modules.projects.router import router as projects_router
 from app.modules.runs.router import router as runs_router
 from app.modules.training.router import router as training_router
@@ -82,6 +83,7 @@ app.include_router(feedback_router)
 app.include_router(media_router)
 app.include_router(notifications_router)
 app.include_router(partners_router)
+app.include_router(places_router)
 app.include_router(projects_router)
 app.include_router(ai_assistant_router)
 app.include_router(training_router)

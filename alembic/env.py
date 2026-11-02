@@ -64,6 +64,14 @@ CA_BUNDLE_PATH = Path(__file__).parent.parent / "global-bundle.pem"
 
 target_metadata = Base.metadata
 
+# Owned by the PostGIS extension, not by our models. Without this,
+# autogenerate proposes dropping them.
+EXTENSION_TABLES = {"spatial_ref_sys"}
+
+
+def include_object(object_, name, type_, reflected, compare_to) -> bool:
+    return not (type_ == "table" and name in EXTENSION_TABLES)
+
 
 def _build_url() -> str:
     if settings.POSTGRES_HOST in ("127.0.0.1", "localhost"):
@@ -101,6 +109,7 @@ def run_migrations_offline() -> None:
     context.configure(
         url=_build_url(),
         target_metadata=target_metadata,
+        include_object=include_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -111,7 +120,11 @@ def run_migrations_offline() -> None:
 def run_migrations_online() -> None:
     connectable = create_engine(_build_url(), poolclass=pool.NullPool)
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            include_object=include_object,
+        )
         with context.begin_transaction():
             context.run_migrations()
 

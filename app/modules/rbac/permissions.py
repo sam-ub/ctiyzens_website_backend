@@ -39,6 +39,8 @@ BRIEF_GENERATOR_ROLES: tuple[Role, ...] = (
     Role.COMMS,
     Role.ADMIN,
 )
+# Run leader and up: who may use the data agent and its place search.
+DATA_AGENT_ROLES: tuple[Role, ...] = BRIEF_GENERATOR_ROLES
 DEVICE_STAFF_ROLES: tuple[Role, ...] = (
     Role.HUB_COORDINATOR,
     Role.HUB_SUPERVISOR,
@@ -67,4 +69,5 @@ PERMISSIONS: dict[str, set[Role]] = {
     "devices:manage_network": set(DEVICE_NETWORK_MANAGER_ROLES),
     "projects:create": set(PROJECT_CREATOR_ROLES),
     "runs:generate_brief": set(BRIEF_GENERATOR_ROLES),
+    "data:agent": set(DATA_AGENT_ROLES),
 }

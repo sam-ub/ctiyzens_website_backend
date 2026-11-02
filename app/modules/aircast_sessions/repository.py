@@ -41,19 +41,26 @@ def _city_key_sql():
     return func.trim(func.regexp_replace(lowered, _SEPARATORS, " ", "g"))
 
 
-def _filters(
-    city: str,
-    date_from: datetime.date,
-    date_to: datetime.date,
+def time_of_day_for_hour(hour: int) -> TimeOfDay:
+    for band, (low, high) in _HOURS.items():
+        if low <= hour < high:
+            return band
+    return TimeOfDay.NIGHT
+
+
+def start_time_conditions(
+    date_from: datetime.date | None,
+    date_to: datetime.date | None,
     time_of_day: TimeOfDay | None,
-):
-    start = datetime.datetime.combine(date_from, datetime.time.min)
-    end = datetime.datetime.combine(date_to + datetime.timedelta(days=1), datetime.time.min)
-    conditions = [
-        _city_key_sql() == city_key(city),
-        AircastSession.start_time_local >= start,
-        AircastSession.start_time_local < end,
-    ]
+) -> list:
+    """Inclusive local dates and an hour band, all on start_time_local."""
+    conditions = []
+    if date_from is not None:
+        start = datetime.datetime.combine(date_from, datetime.time.min)
+        conditions.append(AircastSession.start_time_local >= start)
+    if date_to is not None:
+        end = datetime.datetime.combine(date_to + datetime.timedelta(days=1), datetime.time.min)
+        conditions.append(AircastSession.start_time_local < end)
     if time_of_day is not None:
         hour = extract("hour", AircastSession.start_time_local)
         if time_of_day is TimeOfDay.NIGHT:
@@ -62,6 +69,18 @@ def _filters(
             low, high = _HOURS[time_of_day]
             conditions.extend([hour >= low, hour < high])
     return conditions
+
+
+def _filters(
+    city: str,
+    date_from: datetime.date,
+    date_to: datetime.date,
+    time_of_day: TimeOfDay | None,
+):
+    return [
+        _city_key_sql() == city_key(city),
+        *start_time_conditions(date_from, date_to, time_of_day),
+    ]
 
 
 async def list_sessions(
