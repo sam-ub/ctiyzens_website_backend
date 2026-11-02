@@ -23,6 +23,7 @@ from app.core.exceptions import (
     ServiceUnavailableError,
     UnauthorizedError,
 )
+from app.models.aircast import AircastSession
 from app.models.run import Run, RunBooking, RunInvitation, RunSensorAssignment
 from app.models.user import Role, User
 from app.modules.media import s3
@@ -937,6 +938,34 @@ async def get_run_readings(
         raise NotFoundError("Run not found.")
 
     sessions = await repository.list_sessions_for_run(db, run_id)
+    session_payloads, readings_total, readings_returned = await load_session_readings(
+        db, sessions, limit=limit, offset=offset, per_session=per_session
+    )
+
+    return RunReadingsOut(
+        run_id=run.id,
+        sessions=session_payloads,
+        readings_total=readings_total,
+        readings_returned=readings_returned,
+        limit=limit,
+        offset=offset,
+        per_session=per_session,
+    )
+
+
+async def load_session_readings(
+    db: AsyncSession,
+    sessions: list[AircastSession],
+    *,
+    limit: int,
+    offset: int,
+    per_session: int | None = None,
+) -> tuple[list[SessionReadingsOut], int, int]:
+    """One page of measurements for these sessions, grouped per session.
+
+    Returns the session payloads, every measurement the sessions hold, and
+    how many came back. Shared by run readings and single-session readings.
+    """
     session_ids = [session.id for session in sessions]
     readings_total = await repository.count_measurements_for_sessions(db, session_ids)
 
@@ -974,16 +1003,7 @@ async def get_run_readings(
         )
         for session in sessions
     ]
-
-    return RunReadingsOut(
-        run_id=run.id,
-        sessions=session_payloads,
-        readings_total=readings_total,
-        readings_returned=len(measurements),
-        limit=limit,
-        offset=offset,
-        per_session=per_session,
-    )
+    return session_payloads, readings_total, len(measurements)
 
 
 async def get_run_observations(
