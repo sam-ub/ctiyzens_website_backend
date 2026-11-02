@@ -10,6 +10,7 @@ dependencies = [
     "asyncpg>=0.29",
     "psycopg2-binary>=2.9",  # sync driver, used by alembic only
     "alembic>=1.13",
+    "geoalchemy2>=0.15",     # PostGIS geometry columns (places)
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
     "pydantic[email]",

@@ -123,6 +123,12 @@ class Settings(BaseSettings):
         "https://routing.openstreetmap.de/routed-foot/route/v1/driving"
     )
 
+    # --- Place search (data agent) ---
+    # OpenStreetMap's public Nominatim: at most one request a second, and
+    # results must be cached (the places table does that). Point this at a
+    # self-hosted Nominatim if traffic ever outgrows the public one.
+    NOMINATIM_URL: str = "https://nominatim.openstreetmap.org/search"
+
     # --- CORS ---
     # Comma-separated list of allowed origins, e.g.
     # "https://your-app.vercel.app,https://your-app-git-main-you.vercel.app"

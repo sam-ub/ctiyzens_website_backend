@@ -19,11 +19,13 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     PrimaryKeyConstraint,
     String,
     Text,
     func,
+    literal_column,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -215,6 +217,14 @@ class AircastSessionMeasurement(Base):
         PrimaryKeyConstraint(
             "session_id", "time", name="aircast_session_measurements_pkey"
         ),
+        # Built from the existing lat/lon, so the sync service's inserts are
+        # unchanged. A query only uses it when it repeats this exact
+        # expression.
+        Index(
+            "ix_aircast_session_measurements_point",
+            text("ST_SetSRID(ST_MakePoint(longitude, latitude), 4326)"),
+            postgresql_using="gist",
+        ),
     )
 
     session_id: Mapped[int] = mapped_column(
@@ -234,3 +244,15 @@ class AircastSessionMeasurement(Base):
     pm2_5_airquality: Mapped[Optional[str]] = mapped_column(String(255))
 
     session: Mapped[AircastSession] = relationship(back_populates="measurements")
+
+
+def measurement_point():
+    """A reading's position, written exactly as ix_aircast_session_measurements_point
+    is built (SRID inline, not a bound parameter), so spatial queries use it."""
+    return func.ST_SetSRID(
+        func.ST_MakePoint(
+            AircastSessionMeasurement.longitude,
+            AircastSessionMeasurement.latitude,
+        ),
+        literal_column("4326"),
+    )
