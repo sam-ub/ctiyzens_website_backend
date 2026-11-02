@@ -30,6 +30,7 @@ from app.models import (  # noqa: F401
     user,
 )
 from app.modules.ai_assistant.router import router as ai_assistant_router
+from app.modules.aircast_sessions.router import router as aircast_sessions_router
 from app.modules.auth import router as auth_router
 from app.modules.comms.router import router as comms_router
 from app.modules.devices.router import router as devices_router
@@ -74,6 +75,7 @@ app.include_router(auth_router)
 app.include_router(users_router)
 app.include_router(hubs_router)
 app.include_router(runs_router)
+app.include_router(aircast_sessions_router)
 app.include_router(comms_router)
 app.include_router(devices_router)
 app.include_router(feedback_router)
