@@ -6,6 +6,23 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 MAX_HISTORY = 20
+MAX_LIST_ITEMS = 30
+
+
+class ListItemKind(StrEnum):
+    RUN = "run"
+    SESSION = "session"
+
+
+class ChatListItem(BaseModel):
+    """One row of a numbered list in a reply. Its number is its position + 1."""
+
+    kind: ListItemKind
+    id: int
+    #: "16 Nov 2025 · November Lagos City Marathon Route Run 2025"
+    label: str = Field(min_length=1, max_length=200)
+    #: "106.5 µg/m³ (approximate) · 1 participant"
+    detail: str | None = Field(default=None, max_length=200)
 
 
 class ChatMessage(BaseModel):
@@ -13,6 +30,9 @@ class ChatMessage(BaseModel):
 
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=8000)
+    #: The numbered list an assistant turn showed, sent back so the model can
+    #: tell what "compare 1 to 4" means.
+    items: list[ChatListItem] = Field(default_factory=list, max_length=MAX_LIST_ITEMS)
 
 
 class ChatRequest(BaseModel):
@@ -40,6 +60,8 @@ class ChatCard(BaseModel):
 
 class ChatReply(BaseModel):
     message: str
+    #: A numbered list (runs or sessions), every id checked to exist.
+    items: list[ChatListItem] = Field(default_factory=list)
     cards: list[ChatCard] = Field(default_factory=list)
     #: Next things the user might ask, or the options to a clarifying question.
     suggestions: list[str] = Field(default_factory=list)

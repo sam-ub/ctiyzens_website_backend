@@ -494,3 +494,105 @@ async def test_list_in_place_rejects_an_unknown_kind(lagos_island) -> None:
     result, _ = await run_tool(ToolContext(db=FakeDb(), user=USER), "list_in_place", {"place_id": 12, "what": "photos"})
 
     assert result == {"error": "what is sessions or runs."}
+
+
+@pytest.mark.asyncio
+async def test_numbered_items_keep_their_order_and_drop_bad_rows(monkeypatch, existing) -> None:
+    model = ScriptedModel(
+        {
+            "tool_calls": [
+                _call(
+                    "reply",
+                    {
+                        "message": "Nine marathon runs in 2025; refer to them by number.",
+                        "items": [
+                            {"kind": "run", "id": 31, "label": "16 Nov 2025 · November marathon", "detail": "106.5 µg/m³"},
+                            {"kind": "run", "id": 999, "label": "Made-up run"},
+                            {"kind": "run", "id": 29, "label": "01 Oct 2025 · October marathon"},
+                            {"kind": "run", "id": 31, "label": "Duplicate of the first"},
+                            {"kind": "photo", "id": 1, "label": "Unknown kind"},
+                            {"kind": "session", "id": 1975284, "label": "11 Jan 2025 · Pre marathon run"},
+                            {"kind": "run", "id": 29, "label": ""},
+                        ],
+                    },
+                )
+            ]
+        },
+    )
+    monkeypatch.setattr(llm, "complete", model)
+
+    reply = await agent.chat(FakeDb(), USER, ChatRequest(message="All marathons in Lagos last year"))
+
+    assert [(item.kind.value, item.id) for item in reply.items] == [
+        ("run", 31),
+        ("run", 29),
+        ("session", 1975284),
+    ]
+    assert reply.items[0].detail == "106.5 µg/m³"
+    assert reply.items[1].detail is None
+
+
+@pytest.mark.asyncio
+async def test_an_earlier_numbered_list_reaches_the_model_with_its_ids(monkeypatch) -> None:
+    from app.modules.ai_assistant.schemas import ChatListItem
+
+    model = ScriptedModel({"tool_calls": [_call("reply", {"message": "Comparing 1 and 2."})]})
+    monkeypatch.setattr(llm, "complete", model)
+
+    await agent.chat(
+        FakeDb(),
+        USER,
+        ChatRequest(
+            message="compare 1 and 2",
+            history=[
+                ChatMessage(role="user", content="All marathons in Lagos last year"),
+                ChatMessage(
+                    role="assistant",
+                    content="Nine marathon runs.",
+                    items=[
+                        ChatListItem(kind="run", id=45, label="16 Nov 2025 · November marathon"),
+                        ChatListItem(kind="run", id=42, label="01 Oct 2025 · October marathon"),
+                    ],
+                ),
+            ],
+        ),
+    )
+
+    earlier = model.seen[0][2]
+    assert earlier["role"] == "assistant"
+    assert earlier["content"] == (
+        "Nine marathon runs.\n\nNumbered list shown with this reply:\n"
+        "1. run 45: 16 Nov 2025 · November marathon\n"
+        "2. run 42: 01 Oct 2025 · October marathon"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_comparison_of_more_than_four_never_becomes_a_card(monkeypatch, existing) -> None:
+    model = ScriptedModel(
+        {
+            "tool_calls": [
+                _call(
+                    "reply",
+                    {
+                        "message": "I can compare up to 4 at a time.",
+                        "cards": [{"kind": "compare_runs", "ids": [29, 31, 33, 35, 37], "label": "All five"}],
+                        "suggestions": ["Compare 1 to 4"],
+                    },
+                )
+            ]
+        },
+    )
+    monkeypatch.setattr(llm, "complete", model)
+
+    reply = await agent.chat(FakeDb(), USER, ChatRequest(message="compare all 9"))
+
+    assert reply.cards == []
+    assert reply.suggestions == ["Compare 1 to 4"]
+
+
+def test_the_prompt_states_the_comparison_limit() -> None:
+    from app.modules.ai_assistant.prompts import SYSTEM_PROMPT
+
+    assert "I can compare up to 4 at a time" in SYSTEM_PROMPT
+    assert "compare 1 to 4" in SYSTEM_PROMPT
