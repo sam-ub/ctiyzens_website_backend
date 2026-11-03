@@ -28,10 +28,14 @@ from app.models.user import User
 from app.modules.ai_assistant import llm
 from app.modules.ai_assistant.prompts import system_prompt
 from app.modules.ai_assistant.schemas import (
+    MAX_LIST_ITEMS,
     CardKind,
     ChatCard,
+    ChatListItem,
+    ChatMessage,
     ChatReply,
     ChatRequest,
+    ListItemKind,
     StarterCard,
     StarterOut,
 )
@@ -61,16 +65,33 @@ WRAP_UP = (
 # Sent when the model answered in text: the same answer, through reply.
 DELIVER = (
     "Now deliver exactly that answer by calling reply: the message as plain "
-    "sentences (no markdown, no lists of cards in the text), the runs or "
-    "sessions it mentions as cards, and 2-4 suggestions."
+    "sentences (no markdown), every run or session it lists as items (all of "
+    "them, in order), any comparison as a card, and 2-4 suggestions."
 )
 
 REPLY_SPEC = tool_spec(
     "reply",
-    "Finish the turn: the message to show, cards to open in the portal, and follow-up "
-    "suggestions. Call it exactly once, last.",
+    "Finish the turn: the message to show, a numbered list of runs or sessions when "
+    "you list any, cards to open in the portal, and follow-up suggestions. Call it "
+    "exactly once, last.",
     {
         "message": {"type": "string"},
+        "items": {
+            "type": "array",
+            "description": "Every run or session you list, in order; the portal numbers "
+            "them 1, 2, 3... and gives each an Open button. Don't repeat them in message.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "enum": [kind.value for kind in ListItemKind]},
+                    "id": {"type": "integer"},
+                    "label": {"type": "string", "description": "Date · name"},
+                    "detail": {"type": "string", "description": "e.g. '38.2 µg/m³ · 12 participants'"},
+                },
+                "required": ["kind", "id", "label"],
+                "additionalProperties": False,
+            },
+        },
         "cards": {
             "type": "array",
             "items": {
@@ -137,6 +158,53 @@ async def _cards(db: AsyncSession, raw: Any) -> list[ChatCard]:
     ][:MAX_CARDS]
 
 
+async def _items(db: AsyncSession, raw: Any) -> list[ChatListItem]:
+    """The model's numbered list, minus malformed rows and missing ids, in its order."""
+    if not isinstance(raw, list):
+        return []
+    parsed: list[ChatListItem] = []
+    for item in raw[: MAX_LIST_ITEMS * 2]:
+        if not isinstance(item, dict):
+            continue
+        try:
+            detail = str(item.get("detail") or "").strip()
+            parsed.append(
+                ChatListItem(
+                    kind=ListItemKind(item.get("kind")),
+                    id=int(item.get("id")),
+                    label=str(item.get("label") or "").strip()[:200],
+                    detail=detail[:200] or None,
+                )
+            )
+        except (TypeError, ValueError):
+            continue
+    runs = await _existing(db, Run.id, {i.id for i in parsed if i.kind is ListItemKind.RUN})
+    sessions = await _existing(
+        db, AircastSession.id, {i.id for i in parsed if i.kind is ListItemKind.SESSION}
+    )
+    seen: set[tuple[ListItemKind, int]] = set()
+    kept = []
+    for item in parsed:
+        key = (item.kind, item.id)
+        if key in seen or item.id not in (runs if item.kind is ListItemKind.RUN else sessions):
+            continue
+        seen.add(key)
+        kept.append(item)
+    return kept[:MAX_LIST_ITEMS]
+
+
+def history_content(turn: ChatMessage) -> str:
+    """An earlier turn as the model reads it: an assistant turn's numbered list is
+    spelled out with its ids, so "compare 1 to 4" can be resolved."""
+    if not turn.items:
+        return turn.content
+    lines = [
+        f"{number}. {item.kind.value} {item.id}: {item.label}"
+        for number, item in enumerate(turn.items, start=1)
+    ]
+    return f"{turn.content}\n\nNumbered list shown with this reply:\n" + "\n".join(lines)
+
+
 def _suggestions(raw: Any) -> list[str]:
     if not isinstance(raw, list):
         return []
@@ -147,6 +215,7 @@ def _suggestions(raw: Any) -> list[str]:
 async def _reply(db: AsyncSession, args: dict[str, Any], steps: list[str]) -> ChatReply:
     return ChatReply(
         message=plain_text(str(args.get("message") or "")) or GAVE_UP,
+        items=await _items(db, args.get("items")),
         cards=await _cards(db, args.get("cards")),
         suggestions=_suggestions(args.get("suggestions")),
         steps=steps,
@@ -204,7 +273,10 @@ async def chat(db: AsyncSession, user: User, request: ChatRequest) -> ChatReply:
                 today=today,
             ),
         },
-        *({"role": turn.role, "content": turn.content} for turn in request.history[-HISTORY_TURNS:]),
+        *(
+            {"role": turn.role, "content": history_content(turn)}
+            for turn in request.history[-HISTORY_TURNS:]
+        ),
         {"role": "user", "content": request.message},
     ]
     tools = [*tool_specs(), REPLY_SPEC]
