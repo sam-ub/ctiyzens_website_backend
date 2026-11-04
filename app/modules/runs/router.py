@@ -10,6 +10,12 @@ Insight brief (authenticated brief authors):
 - GET /runs/{run_id}/brief/facts
 - POST /runs/{run_id}/brief/draft
 - POST /runs/{run_id}/brief/export
+
+Story map (read: brief authors; photos: the run's hub coordinator and up):
+- GET /runs/{run_id}/story
+- POST /runs/{run_id}/story/photos
+- PATCH /runs/{run_id}/story/photos/{photo_id}
+- DELETE /runs/{run_id}/story/photos/{photo_id}
 """
 
 import datetime
@@ -19,16 +25,22 @@ from fastapi import (
     APIRouter,
     BackgroundTasks,
     Depends,
+    File,
+    Form,
     HTTPException,
     Query,
+    Request,
     Response,
+    UploadFile,
     status,
 )
 
 from app.core.deps import CurrentUser, DbSession, OptionalCurrentUser, require_role
+from app.models.story import StorySlot
 from app.models.user import Role, User
+from app.modules.media.schemas import MAX_RUN_IMAGE_BYTES
 from app.modules.rbac.permissions import BRIEF_GENERATOR_ROLES
-from app.modules.runs import service
+from app.modules.runs import service, story
 from app.modules.runs.google_route_import import (
     RouteImportError,
     RouteRoutingError,
@@ -40,8 +52,8 @@ from app.modules.runs.schemas import (
     AssignableSensorOut,
     BookingOut,
     BriefDraftOut,
+    BriefExportIn,
     BriefFactsOut,
-    BriefNarrative,
     GoogleRouteImportOut,
     HeatReadingsOut,
     HeatUploadRequest,
@@ -59,7 +71,9 @@ from app.modules.runs.schemas import (
     RunObservationsOut,
     RunOut,
     RunReadingsOut,
+    RunStoryOut,
     RunUpdate,
+    StoryPhotoUpdate,
 )
 
 router = APIRouter(prefix="/runs", tags=["runs"])
@@ -370,7 +384,7 @@ async def draft_brief(run_id: int, db: DbSession, _: BriefAuthor):
 @router.post("/{run_id}/brief/export")
 async def export_brief(
     run_id: int,
-    data: BriefNarrative,
+    data: BriefExportIn,
     db: DbSession,
     _: BriefAuthor,
 ):
@@ -382,3 +396,58 @@ async def export_brief(
         ),
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get("/{run_id}/story", response_model=RunStoryOut)
+async def get_run_story(run_id: int, db: DbSession, _: BriefAuthor):
+    """The run's story photos and whether its story map can open."""
+
+    return await story.get_story(db, run_id)
+
+
+@router.post(
+    "/{run_id}/story/photos",
+    response_model=RunStoryOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_story_photo(
+    run_id: int,
+    request: Request,
+    db: DbSession,
+    current_user: CurrentUser,
+    file: Annotated[UploadFile, File()],
+    slot: Annotated[StorySlot, Form()],
+    caption: Annotated[str | None, Form(max_length=600)] = None,
+):
+    content = await file.read(MAX_RUN_IMAGE_BYTES + 1)
+    await file.close()
+    return await story.add_story_photo(
+        db,
+        run_id,
+        current_user,
+        slot=slot,
+        caption=caption,
+        content=content,
+        stable_url_for=lambda key: str(request.url_for("get_run_image", object_key=key)),
+    )
+
+
+@router.patch("/{run_id}/story/photos/{photo_id}", response_model=RunStoryOut)
+async def update_story_photo(
+    run_id: int,
+    photo_id: int,
+    data: StoryPhotoUpdate,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    return await story.update_story_photo(db, run_id, photo_id, current_user, data)
+
+
+@router.delete("/{run_id}/story/photos/{photo_id}", response_model=RunStoryOut)
+async def delete_story_photo(
+    run_id: int,
+    photo_id: int,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    return await story.delete_story_photo(db, run_id, photo_id, current_user)

@@ -12,14 +12,20 @@ import ipaddress
 import logging
 import math
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from urllib.parse import urljoin, urlparse
 
 import httpx
 from fastapi.concurrency import run_in_threadpool
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
-from app.modules.runs.schemas import BriefFactsOut, SensorFacts, SensorReadingPoint
+from app.modules.runs.schemas import (
+    BriefFactsOut,
+    BriefReportExtras,
+    SensorReadingPoint,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +39,13 @@ PHOTO_ATTEMPTS = 3
 _IMAGE_SIGNATURES = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a")
 MAP_WIDTH = 1800
 MAP_HEIGHT = 375
+HOTSPOT_MAP_WIDTH = 1800
+HOTSPOT_MAP_HEIGHT = 640
 CHART_WIDTH = 1800
 CHART_HEIGHT = 405
+# Like the report chart: the axis stops here and a marker shows higher values.
+CHART_CAP = 100.0
+HOTSPOT_MAP_KEY = "hotspots"
 
 # Same PM2.5 bands the on-screen route map uses.
 _BANDS = (
@@ -44,8 +55,20 @@ _BANDS = (
     (150.4, (232, 89, 60)),
 )
 _HAZARD = (139, 26, 58)
+# The report's PM25_BANDS, used on the hotspot map as on screen.
+_REPORT_BANDS = (
+    (12.0, (46, 163, 91)),
+    (35.4, (227, 196, 42)),
+    (55.4, (230, 138, 42)),
+    (150.4, (220, 59, 42)),
+    (250.4, (148, 72, 180)),
+)
+_REPORT_HAZARD = (126, 31, 45)
 _TILE_CACHE: dict[tuple[int, int, int], bytes] = {}
 _TILE_CACHE_MAX = 240
+
+
+Coord = tuple[float, float, float]
 
 
 def band_colour(pm: float) -> tuple[int, int, int]:
@@ -55,8 +78,19 @@ def band_colour(pm: float) -> tuple[int, int, int]:
     return _HAZARD
 
 
-def image_urls(facts: BriefFactsOut) -> list[str]:
-    """Run photo, evidence-card photos, then leftover gallery shots.
+def report_band_colour(pm: float) -> tuple[int, int, int]:
+    for ceiling, colour in _REPORT_BANDS:
+        if pm <= ceiling:
+            return colour
+    return _REPORT_HAZARD
+
+
+def sensor_map_key(index: int) -> str:
+    return f"sensor-{index}"
+
+
+def image_urls(facts: BriefFactsOut, report: BriefReportExtras | None = None) -> list[str]:
+    """Run photo, evidence-card photos, leftover gallery shots, then hotspot photos.
 
     Gallery entries already shown on a card are skipped, matching the report.
     """
@@ -87,6 +121,10 @@ def image_urls(facts: BriefFactsOut) -> list[str]:
         extras += 1
         if extras >= 4:
             break
+    if report is not None and report.hotspots is not None:
+        for item in report.hotspots.items:
+            for url in item.photos:
+                add(url)
     return ordered
 
 
@@ -206,20 +244,49 @@ def render_chart(
     *,
     width: int = CHART_WIDTH,
     height: int = CHART_HEIGHT,
+    start: float | None = None,
+    end: float | None = None,
+    windows: Sequence[tuple[float, float, int]] = (),
 ) -> bytes | None:
-    """Filled PM2.5 line, in the same orange as the on-screen chart."""
+    """PM2.5 over time, in the same orange as the on-screen chart.
+
+    `start`/`end` (epoch ms) fix the time axis so every sensor of a run lines
+    up; `windows` are (from, to, rank) hotspot periods, shaded and numbered.
+    """
     if len(points) < 2:
         return None
+    times = [_epoch_ms(point.time) for point in points]
     values = [point.pm2_5 for point in points]
+    lo = min(times) if start is None else start
+    hi = max(times) if end is None else end
+    if hi <= lo:
+        hi = lo + 60_000
     peak = max(values)
-    ceiling = max(peak * 1.15, 1.0)
-    left, right, top, bottom = 96, 36, 28, 64
+    capped = peak > CHART_CAP
+    ceiling = CHART_CAP if capped else max(peak * 1.15, 1.0)
+    left, right, top, bottom = 96, 36, 44 if capped else 28, 64
     plot_w = width - left - right
     plot_h = height - top - bottom
     image = Image.new("RGB", (width, height), (244, 246, 250))
     draw = ImageDraw.Draw(image)
     label = _font(18)
     axis = _font(16)
+
+    def x_at(moment: float) -> float:
+        return left + plot_w * (moment - lo) / (hi - lo)
+
+    def window_span(window_start: float, window_end: float) -> tuple[float, float] | None:
+        x1 = max(left, x_at(window_start))
+        x2 = min(width - right, x_at(window_end))
+        if x2 < left or x1 > width - right:
+            return None
+        return x1, max(x1 + 4, x2)
+
+    for window_start, window_end, rank in windows:
+        span = window_span(window_start, window_end)
+        if span is not None:
+            shade = (252, 225, 209) if rank == 1 else (226, 230, 238)
+            draw.rectangle((span[0], top, span[1], top + plot_h), fill=shade)
 
     for step in range(5):
         fraction = step / 4
@@ -228,13 +295,10 @@ def render_chart(
         reading = ceiling * fraction
         draw.text((12, y - 10), f"{reading:.0f}", fill=(105, 115, 134), font=axis)
 
-    coordinates: list[tuple[float, float]] = []
-    last = len(points) - 1
-    for index, value in enumerate(values):
-        x = left + plot_w * (index / last)
-        y = top + plot_h * (1 - value / ceiling)
-        coordinates.append((x, y))
-
+    coordinates = [
+        (x_at(moment), top + plot_h * (1 - min(value, ceiling) / ceiling))
+        for moment, value in zip(times, values, strict=True)
+    ]
     fill = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     fill_draw = ImageDraw.Draw(fill)
     polygon = coordinates + [(coordinates[-1][0], top + plot_h), (coordinates[0][0], top + plot_h)]
@@ -243,20 +307,53 @@ def render_chart(
     image = Image.alpha_composite(image.convert("RGBA"), fill).convert("RGB")
     draw = ImageDraw.Draw(image)
 
-    ticks = {0, last // 2, last}
-    for index in ticks:
-        moment = points[index].time
-        x = left + plot_w * (index / last)
+    for window_start, window_end, rank in windows:
+        span = window_span(window_start, window_end)
+        if span is None:
+            continue
+        cx = (span[0] + span[1]) / 2
+        cy = top + plot_h - 16
+        badge = (243, 114, 46) if rank == 1 else (1, 19, 67)
+        draw.ellipse((cx - 13, cy - 13, cx + 13, cy + 13), fill=badge)
+        draw.text((cx, cy), str(rank), fill=(255, 255, 255), font=axis, anchor="mm")
+
+    if capped:
+        # One marker per cluster of high readings, labelled with its highest value.
+        marks: list[tuple[float, float]] = []
+        for moment, value in zip(times, values, strict=True):
+            if value <= CHART_CAP:
+                continue
+            px = x_at(moment)
+            if marks and px - marks[-1][0] < 60:
+                if value > marks[-1][1]:
+                    marks[-1] = (px, value)
+            else:
+                marks.append((px, value))
+        for px, value in marks:
+            draw.polygon([(px, top - 18), (px - 7, top - 6), (px + 7, top - 6)], fill=(126, 31, 45))
+            draw.text((px + 10, top - 22), f"{value:.0f}", fill=(126, 31, 45), font=axis)
+
+    for fraction in (0, 0.25, 0.5, 0.75, 1):
+        moment = lo + (hi - lo) * fraction
         draw.text(
-            (x - 24, height - bottom + 16),
-            moment.strftime("%H:%M"),
+            (left + plot_w * fraction, height - bottom + 26),
+            _clock_ms(moment),
             fill=(105, 115, 134),
             font=label,
+            anchor="mm",
         )
     draw.text((left, 4), "PM2.5 (µg/m³)", fill=(105, 115, 134), font=axis)
     output = io.BytesIO()
     image.save(output, format="PNG")
     return output.getvalue()
+
+
+def chart_points(chart: Sequence[tuple[float, float]]) -> list[SensorReadingPoint]:
+    """Report chart points ([epoch ms, PM2.5]) as readings render_chart takes."""
+    return [
+        SensorReadingPoint(time=datetime.fromtimestamp(moment / 1000, UTC), pm2_5=value)
+        for moment, value in chart
+    ]
 
 
 @dataclass(frozen=True)
@@ -275,7 +372,15 @@ def plan_map(
     width: int = MAP_WIDTH,
     height: int = MAP_HEIGHT,
 ) -> MapPlan | None:
-    coords = _coordinates(points)
+    return plan_coords(_coordinates(points), width=width, height=height)
+
+
+def plan_coords(
+    coords: Sequence[Coord],
+    *,
+    width: int = MAP_WIDTH,
+    height: int = MAP_HEIGHT,
+) -> MapPlan | None:
     if not coords:
         return None
     pad = 28
@@ -310,6 +415,15 @@ def plan_map(
     return MapPlan(zoom, origin_x, origin_y, width, height, tiles)
 
 
+@dataclass(frozen=True)
+class MapHotspot:
+    rank: int
+    colour: tuple[int, int, int]
+    confirmed: bool
+    line: tuple[tuple[float, float], ...]
+    pin: tuple[float, float]
+
+
 def compose_map(
     points: list[SensorReadingPoint],
     tiles: dict[tuple[int, int, int], bytes] | None = None,
@@ -318,9 +432,25 @@ def compose_map(
     height: int = MAP_HEIGHT,
 ) -> bytes | None:
     """Draw the route on OpenStreetMap tiles, or on a plain ground if tiles are missing."""
-    plan = plan_map(points, width=width, height=height)
-    coords = _coordinates(points)
-    if plan is None or not coords:
+    return compose_coords(_coordinates(points), tiles, width=width, height=height)
+
+
+def compose_coords(
+    coords: Sequence[Coord],
+    tiles: dict[tuple[int, int, int], bytes] | None = None,
+    *,
+    width: int = MAP_WIDTH,
+    height: int = MAP_HEIGHT,
+    hotspots: Sequence[MapHotspot] = (),
+) -> bytes | None:
+    """Readings coloured by PM2.5 on a map.
+
+    With `hotspots` it is the report's hotspot map: smaller route dots in the
+    report's colours, the hotspot sections on top (dashed when only one sensor
+    saw them) and numbered pins for the worst ten.
+    """
+    plan = plan_coords(coords, width=width, height=height)
+    if plan is None:
         return None
     canvas = Image.new("RGB", (plan.width, plan.height), (228, 233, 240))
     tiles = tiles or {}
@@ -338,25 +468,52 @@ def compose_map(
         top = round((ty - plan.origin_y) * TILE)
         canvas.paste(tile, (left, top))
 
+    def pixel(lat: float, lon: float) -> tuple[float, float]:
+        x, y = _project(lat, lon, plan.zoom)
+        return (x - plan.origin_x) * TILE, (y - plan.origin_y) * TILE
+
     overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
-    pixels: list[tuple[float, float]] = []
-    readings: list[float] = []
-    for lat, lon, pm in coords:
-        x, y = _project(lat, lon, plan.zoom)
-        pixels.append(((x - plan.origin_x) * TILE, (y - plan.origin_y) * TILE))
-        readings.append(pm)
+    pixels = [pixel(lat, lon) for lat, lon, _pm in coords]
+    colour_of = report_band_colour if hotspots else band_colour
+    # Dense readings drawn as dots turn into white rings, so the route is a
+    # line coloured reading by reading, on a white casing so it reads on the tiles.
+    width = 6 if hotspots else 8
     if len(pixels) >= 2:
-        draw.line(pixels, fill=(1, 19, 67, 90), width=4)
-    for (x, y), pm in zip(pixels, readings, strict=True):
-        radius = 6
-        colour = band_colour(pm)
+        draw.line(pixels, fill=(255, 255, 255, 230), width=width + 4, joint="curve")
+        for (start, end), (_lat, _lon, pm) in zip(zip(pixels, pixels[1:], strict=False), coords, strict=False):
+            draw.line((start, end), fill=(*colour_of(pm), 255), width=width)
+    else:
+        x, y = pixels[0]
         draw.ellipse(
-            (x - radius, y - radius, x + radius, y + radius),
-            fill=(*colour, 242),
+            (x - width, y - width, x + width, y + width),
+            fill=(*colour_of(coords[0][2]), 255),
             outline=(255, 255, 255, 255),
             width=2,
         )
+    # Worst drawn last, so it sits on top.
+    ordered = sorted(hotspots, key=lambda hotspot: -hotspot.rank)
+    for hotspot in ordered:
+        line = [pixel(lat, lon) for lat, lon in hotspot.line]
+        if len(line) < 2:
+            continue
+        draw.line(line, fill=(255, 255, 255, 255), width=18, joint="curve")
+        if hotspot.confirmed:
+            draw.line(line, fill=(*hotspot.colour, 255), width=12, joint="curve")
+        else:
+            _dashed(draw, line, (*hotspot.colour, 255), 12)
+    pin_font = _font(22)
+    for hotspot in ordered:
+        if hotspot.rank > 10:
+            continue
+        x, y = pixel(*hotspot.pin)
+        draw.ellipse(
+            (x - 17, y - 17, x + 17, y + 17),
+            fill=(1, 19, 67, 255),
+            outline=(255, 255, 255, 255),
+            width=3,
+        )
+        draw.text((x, y), str(hotspot.rank), fill=(255, 255, 255, 255), font=pin_font, anchor="mm")
     flattened = Image.alpha_composite(canvas.convert("RGBA"), overlay).convert("RGB")
     credit = ImageDraw.Draw(flattened)
     credit.text((14, plan.height - 26), "© OpenStreetMap", fill=(1, 19, 67), font=_font(16))
@@ -365,11 +522,83 @@ def compose_map(
     return output.getvalue()
 
 
+def _dashed(
+    draw: ImageDraw.ImageDraw,
+    line: list[tuple[float, float]],
+    fill: tuple[int, int, int, int],
+    width: int,
+    *,
+    dash: float = 22,
+    gap: float = 14,
+) -> None:
+    drawing = True
+    remaining = dash
+    for (x1, y1), (x2, y2) in zip(line, line[1:], strict=False):
+        length = math.hypot(x2 - x1, y2 - y1)
+        at = 0.0
+        while at < length:
+            step = min(remaining, length - at)
+            if drawing:
+                a = at / length
+                b = (at + step) / length
+                draw.line(
+                    (x1 + (x2 - x1) * a, y1 + (y2 - y1) * a, x1 + (x2 - x1) * b, y1 + (y2 - y1) * b),
+                    fill=fill,
+                    width=width,
+                )
+            at += step
+            remaining -= step
+            if remaining <= 0:
+                drawing = not drawing
+                remaining = dash if drawing else gap
+
+
+def report_hotspots(report: BriefReportExtras) -> list[MapHotspot]:
+    if report.hotspots is None:
+        return []
+    return [
+        MapHotspot(
+            rank=shape.rank,
+            colour=_hex_colour(shape.colour),
+            confirmed=shape.confirmed,
+            line=tuple(shape.line),
+            pin=shape.pin,
+        )
+        for shape in report.hotspots.shapes
+    ]
+
+
 async def load_assets(
     facts: BriefFactsOut,
-) -> tuple[dict[str, bytes], dict[int, bytes]]:
-    """Download photos and render one route map per sensor. Failures are skipped."""
+    report: BriefReportExtras | None = None,
+) -> tuple[dict[str, bytes], dict[str, bytes]]:
+    """Download photos and render the maps. Failures are skipped.
+
+    Maps are keyed by `sensor_map_key(index)` for each sensor slide (the
+    report's sensors when it was sent, else the facts' sessions), plus
+    HOTSPOT_MAP_KEY for the hotspot map.
+    """
     from app.modules.media import s3
+
+    jobs: list[tuple[str, list[Coord], int, int, list[MapHotspot]]] = []
+    if report is not None and report.sensors:
+        for index, sensor in enumerate(report.sensors):
+            jobs.append((sensor_map_key(index), _valid(sensor.track), MAP_WIDTH, MAP_HEIGHT, []))
+    else:
+        for index, sensor in enumerate(facts.air_quality.sensors):
+            jobs.append(
+                (sensor_map_key(index), _coordinates(sensor.readings), MAP_WIDTH, MAP_HEIGHT, [])
+            )
+    if report is not None and report.hotspots is not None:
+        jobs.append(
+            (
+                HOTSPOT_MAP_KEY,
+                _valid(report.hotspots.route),
+                HOTSPOT_MAP_WIDTH,
+                HOTSPOT_MAP_HEIGHT,
+                report_hotspots(report),
+            )
+        )
 
     timeout = httpx.Timeout(20.0, connect=12.0)
     # Opening many TLS connections to Spotteron at once makes them all time
@@ -382,10 +611,11 @@ async def load_assets(
         limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
     ) as client:
         loaded = await asyncio.gather(
-            *(_load_image(client, s3, url, photo_slots) for url in image_urls(facts))
+            *(_load_image(client, s3, url, photo_slots) for url in image_urls(facts, report))
         )
-        maps = await _load_maps(client, facts.air_quality.sensors)
+        rendered = await asyncio.gather(*(_load_map(client, *job) for job in jobs))
     images = {url: data for url, data in loaded if data is not None}
+    maps = {key: png for key, png in rendered if png is not None}
     return images, maps
 
 
@@ -470,23 +700,22 @@ def looks_like_image(content_type: str, content: bytes) -> bool:
     )
 
 
-async def _load_maps(
-    client: httpx.AsyncClient, sensors: list[SensorFacts]
-) -> dict[int, bytes]:
-    rendered = await asyncio.gather(*(_load_map(client, sensor) for sensor in sensors))
-    return {session_id: png for session_id, png in rendered if png is not None}
-
-
 async def _load_map(
-    client: httpx.AsyncClient, sensor: SensorFacts
-) -> tuple[int, bytes | None]:
-    points = [point for point in sensor.readings if _coordinates([point])]
-    plan = plan_map(points)
+    client: httpx.AsyncClient,
+    key: str,
+    coords: list[Coord],
+    width: int,
+    height: int,
+    hotspots: list[MapHotspot],
+) -> tuple[str, bytes | None]:
+    plan = plan_coords(coords, width=width, height=height)
     if plan is None:
-        return sensor.session_id, None
+        return key, None
     tiles = await _fetch_tiles(client, plan)
-    png = await run_in_threadpool(compose_map, points, tiles)
-    return sensor.session_id, png
+    png = await run_in_threadpool(
+        compose_coords, coords, tiles, width=width, height=height, hotspots=hotspots
+    )
+    return key, png
 
 
 async def _fetch_tiles(
@@ -531,6 +760,29 @@ def _coordinates(
             continue
         coords.append((point.latitude, point.longitude, point.pm2_5))
     return coords
+
+
+def _valid(coords: Sequence[Coord]) -> list[Coord]:
+    return [
+        (lat, lon, pm)
+        for lat, lon, pm in coords
+        if -90 <= lat <= 90 and -180 <= lon <= 180 and not (lat == 0 and lon == 0)
+    ]
+
+
+def _epoch_ms(moment: datetime) -> float:
+    # Naive times are wall-clock readings; read them as UTC like the report does.
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.timestamp() * 1000
+
+
+def _clock_ms(moment: float) -> str:
+    return datetime.fromtimestamp(moment / 1000, UTC).strftime("%H:%M")
+
+
+def _hex_colour(value: str) -> tuple[int, int, int]:
+    return int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16)
 
 
 def _project(lat: float, lon: float, zoom: int) -> tuple[float, float]:
