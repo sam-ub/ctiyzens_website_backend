@@ -14,17 +14,30 @@ from app.modules.runs.brief_facts import (
 from app.modules.runs.brief_llm import _extract_text
 from app.modules.runs.brief_pptx import build_pptx, filename_for
 from app.modules.runs.brief_visuals import (
+    chart_points,
+    compose_coords,
     compose_map,
     gallery_urls,
     image_host_allowed,
     image_urls,
     looks_like_image,
     render_chart,
+    report_hotspots,
 )
 from app.modules.runs.schemas import (
     AirQualityFacts,
+    BriefAnalysts,
+    BriefChartWindow,
     BriefFactsOut,
+    BriefHotspotCard,
+    BriefHotspots,
+    BriefHotspotShape,
     BriefNarrative,
+    BriefPlainWords,
+    BriefReportExtras,
+    BriefSensorCard,
+    BriefStat,
+    BriefTextBlock,
     ObservationFacts,
     ObservationHighlight,
     SensorFacts,
@@ -262,7 +275,7 @@ def test_pptx_embeds_a_route_map_and_observation_photo() -> None:
         facts,
         _narrative(),
         images={"https://dl.spotteron.com/m/s/shade.jpg": photo},
-        maps={1: route},
+        maps={"sensor-0": route},
     )
     presentation = Presentation(io.BytesIO(payload))
     pictures = [
@@ -273,6 +286,135 @@ def test_pptx_embeds_a_route_map_and_observation_photo() -> None:
     ]
     assert len(pictures) >= 4
     assert "SHADE" in _deck_text(payload)
+
+
+def _report() -> BriefReportExtras:
+    start = datetime.datetime(2026, 8, 9, 7, 30, tzinfo=datetime.UTC).timestamp() * 1000
+    minute = 60_000
+    route = [(6.45 + i * 0.001, 3.47 + i * 0.001, 20.0 + i * 8) for i in range(20)]
+    line = [(lat, lon) for lat, lon, _pm in route]
+    return BriefReportExtras(
+        glance=[
+            BriefStat(label="Average PM2.5", value="28.4 µg/m³", note="Moderate · 1.9× the WHO daily guideline"),
+            BriefStat(label="Time above WHO 15", value="64%", note="of readings"),
+            BriefStat(label="Hotspots", value="2", note="worst 3.1× · Admiralty Way"),
+            BriefStat(label="Observations", value="18", note="9 need attention · 6 working · 3 other"),
+        ],
+        time_label="Sensors 07:30–08:18",
+        distance_label="6.1 km recorded",
+        checks=BriefTextBlock(
+            title="Data checks · 2 notes",
+            items=["The run was listed to start at 07:00.", "AirBeam-2 stopped at 08:01."],
+        ),
+        metrics=[
+            BriefStat(label="Mean PM2.5", value="28.4 µg/m³", note="Moderate"),
+            BriefStat(label="Median PM2.5", value="22.0 µg/m³"),
+            BriefStat(label="Peak PM2.5", value="160 µg/m³", note="07:52 · AirBeam-1"),
+            BriefStat(label="Monitoring time", value="48 min"),
+        ],
+        plain=BriefPlainWords(
+            title="In plain words",
+            text="Most readings (55%) were in the Moderate range.",
+            mix=[20, 55, 15, 10, 0, 0],
+            mix_label="Good 20% · Moderate 55%",
+            health_title="What this means for health",
+            health=["Fine for most people."],
+            note="PM2.5 is fine dust and smoke.",
+        ),
+        sensors=[
+            BriefSensorCard(
+                name="AirBeam-1",
+                subtitle="07:30–08:18 · 1,200 readings",
+                stats=[BriefStat(label="Mean", value="28.4"), BriefStat(label="Peak", value="160")],
+                notes=["AirBeam-1 recorded in 2 sessions, merged here."],
+                chart=[(start + i * minute, 20.0 + (140 if i == 22 else i)) for i in range(48)],
+                track=route,
+            )
+        ],
+        chart_start=start,
+        chart_end=start + 48 * minute,
+        windows=[BriefChartWindow(start=start + 20 * minute, end=start + 24 * minute, rank=1)],
+        sensor_caption="Charts: 45-second medians.",
+        hotspots=BriefHotspots(
+            eyebrow="Hotspots",
+            title="Where the air was much worse than the rest of the route",
+            intro="We cut the route into 100 m pieces.",
+            map_title="Hotspot map",
+            legend=["Hotspot, solid = confirmed"],
+            route=route,
+            shapes=[
+                BriefHotspotShape(rank=1, colour="#DC3B2A", confirmed=True, line=line[10:14], pin=line[12]),
+                BriefHotspotShape(rank=2, colour="#E68A2A", confirmed=False, line=line[3:6], pin=line[4]),
+            ],
+            items=[
+                BriefHotspotCard(
+                    rank=1,
+                    name="Admiralty Way",
+                    where="1.00–1.40 km",
+                    tags=["Stretch", "Confirmed by 2 of 2 sensors"],
+                    levels=["3.1× the typical level", "Average 120 · Unhealthy"],
+                    details=[BriefStat(label="When", value="07:50–07:54 · 400 m")],
+                ),
+                BriefHotspotCard(rank=2, name="Hotspot 2 · 300 m in", confirmed=False),
+            ],
+        ),
+        heat_missing="Heat was not measured on this run.",
+        linked=BriefTextBlock(title="Linked to the air", items=["4 observations were logged at the hotspots."]),
+        analysts=BriefAnalysts(
+            eyebrow="For analysts",
+            title="Data and methods",
+            columns=["Sensor", "Recorded", "Readings", "Mean", "Median", "P95", "Max"],
+            rows=[["AirBeam-1", "07:30–08:18", "1,200", "28.4", "22.0", "90", "160"]],
+            methods_title="Methods",
+            methods=["PM2.5 categories: US EPA."],
+        ),
+    )
+
+
+def test_pptx_shows_the_report_sections_worked_out_on_screen() -> None:
+    report = _report()
+    route = compose_coords(report.hotspots.route, {}, width=900, height=320, hotspots=report_hotspots(report))
+    assert route is not None and route.startswith(b"\x89PNG")
+
+    payload = build_pptx(
+        _facts(), _narrative(), report=report, maps={"sensor-0": route, "hotspots": route}
+    )
+    text = _deck_text(payload)
+
+    for expected in (
+        "AVERAGE PM2.5",
+        "Sensors 07:30–08:18",
+        "6.1 km recorded",
+        "Data checks · 2 notes",
+        "IN PLAIN WORDS",
+        "WHAT THIS MEANS FOR HEALTH",
+        "MEDIAN PM2.5",
+        "AirBeam-1 recorded in 2 sessions, merged here.",
+        "Where the air was much worse than the rest of the route",
+        "Admiralty Way",
+        "3.1× the typical level",
+        "Heat was not measured on this run.",
+        "LINKED TO THE AIR",
+        "Data and methods",
+        "PM2.5 categories: US EPA.",
+        "Summary and recommendations",
+    ):
+        assert expected in text, expected
+    presentation = Presentation(io.BytesIO(payload))
+    tables = [shape for slide in presentation.slides for shape in slide.shapes if shape.has_table]
+    assert len(tables) == 1
+
+
+def test_chart_draws_on_a_fixed_time_axis_with_capped_values() -> None:
+    report = _report()
+    sensor = report.sensors[0]
+    chart = render_chart(
+        chart_points(sensor.chart),
+        start=report.chart_start,
+        end=report.chart_end,
+        windows=[(w.start, w.end, w.rank) for w in report.windows],
+    )
+    assert chart is not None and chart.startswith(b"\x89PNG")
 
 
 def test_image_urls_keep_gallery_photos_off_the_evidence_cards() -> None:

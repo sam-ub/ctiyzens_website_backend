@@ -18,6 +18,7 @@ from app.models.hub import Hub
 from app.models.project import Project
 from app.models.run import Run, RunBooking, RunInvitation
 from app.models.spotteron import SpotteronApi
+from app.models.story import RunStoryPhoto
 from app.models.user import User
 from app.modules.runs.schemas import RunFilters
 
@@ -607,3 +608,49 @@ async def replace_heat_for_sensor(
     for row in rows:
         await db.refresh(row)
     return rows
+
+
+# --- Story map -------------------------------------------------------------
+
+#: A run needs at least this many located readings to count as having a GPS track.
+MIN_TRACK_POINTS = 2
+
+
+async def has_gps_track(db: AsyncSession, run_id: int) -> bool:
+    """Whether any sensor on the run recorded located readings (not 0,0)."""
+
+    located = (
+        select(AircastSessionMeasurement.session_id)
+        .join(AircastSession, AircastSession.id == AircastSessionMeasurement.session_id)
+        .where(
+            AircastSession.run_id == run_id,
+            AircastSessionMeasurement.latitude.is_not(None),
+            AircastSessionMeasurement.longitude.is_not(None),
+            or_(
+                AircastSessionMeasurement.latitude != 0,
+                AircastSessionMeasurement.longitude != 0,
+            ),
+        )
+        .limit(MIN_TRACK_POINTS)
+        .subquery()
+    )
+    count = await db.scalar(select(func.count()).select_from(located))
+    return int(count or 0) >= MIN_TRACK_POINTS
+
+
+async def list_story_photos(db: AsyncSession, run_id: int) -> list[RunStoryPhoto]:
+    result = await db.execute(
+        select(RunStoryPhoto)
+        .where(RunStoryPhoto.run_id == run_id)
+        .order_by(RunStoryPhoto.created_at.asc(), RunStoryPhoto.id.asc())
+    )
+    return list(result.scalars().all())
+
+
+async def get_story_photo(
+    db: AsyncSession, run_id: int, photo_id: int
+) -> RunStoryPhoto | None:
+    photo = await db.get(RunStoryPhoto, photo_id)
+    if photo is None or photo.run_id != run_id:
+        return None
+    return photo

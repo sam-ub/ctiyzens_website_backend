@@ -577,3 +577,169 @@ class BriefNarrative(BaseModel):
 class BriefDraftOut(BaseModel):
     facts: BriefFactsOut
     narrative: BriefNarrative
+
+
+# What the on-screen report works out in the browser (hotspots, plain words,
+# data checks, per-sensor stats), sent with the export so the PowerPoint shows
+# the same sections. Text arrives already translated; times are epoch ms of the
+# local wall clock, as the report charts use them.
+
+
+class BriefStat(BaseModel):
+    label: str = Field(max_length=200)
+    value: str = Field(max_length=200)
+    note: str | None = Field(default=None, max_length=400)
+
+
+class BriefTextBlock(BaseModel):
+    title: str = Field(max_length=300)
+    items: list[str] = Field(default_factory=list, max_length=20)
+
+
+class BriefPlainWords(BaseModel):
+    title: str = Field(max_length=200)
+    text: str = Field(max_length=2000)
+    # Share of readings per PM2.5 band (Good … Hazardous), 0–100.
+    mix: list[float] = Field(default_factory=list, max_length=6)
+    mix_label: str = Field(default="", max_length=400)
+    health_title: str = Field(max_length=200)
+    health: list[str] = Field(default_factory=list, max_length=4)
+    note: str | None = Field(default=None, max_length=600)
+
+
+class BriefChartWindow(BaseModel):
+    start: float
+    end: float
+    rank: int = Field(ge=1)
+
+
+class BriefSensorCard(BaseModel):
+    name: str = Field(max_length=200)
+    subtitle: str = Field(default="", max_length=200)
+    stats: list[BriefStat] = Field(default_factory=list, max_length=4)
+    notes: list[str] = Field(default_factory=list, max_length=8)
+    # [epoch ms, PM2.5] chart points and [lat, lon, PM2.5] map points.
+    chart: list[tuple[float, float]] = Field(default_factory=list, max_length=6000)
+    track: list[tuple[float, float, float]] = Field(default_factory=list, max_length=2000)
+
+
+class BriefHotspotShape(BaseModel):
+    rank: int = Field(ge=1)
+    colour: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    confirmed: bool = True
+    line: list[tuple[float, float]] = Field(default_factory=list, max_length=400)
+    pin: tuple[float, float]
+
+
+class BriefHotspotCard(BaseModel):
+    rank: int = Field(ge=1)
+    name: str = Field(max_length=300)
+    where: str = Field(default="", max_length=100)
+    tags: list[str] = Field(default_factory=list, max_length=4)
+    confirmed: bool = True
+    levels: list[str] = Field(default_factory=list, max_length=4)
+    details: list[BriefStat] = Field(default_factory=list, max_length=4)
+    photos: list[str] = Field(default_factory=list, max_length=2)
+
+
+class BriefHotspots(BaseModel):
+    eyebrow: str = Field(max_length=200)
+    title: str = Field(max_length=300)
+    intro: str = Field(max_length=2000)
+    map_title: str = Field(default="", max_length=300)
+    legend: list[str] = Field(default_factory=list, max_length=6)
+    route: list[tuple[float, float, float]] = Field(default_factory=list, max_length=3000)
+    shapes: list[BriefHotspotShape] = Field(default_factory=list, max_length=40)
+    items: list[BriefHotspotCard] = Field(default_factory=list, max_length=6)
+    none: str | None = Field(default=None, max_length=600)
+    # Shown under the cards when there are more hotspots than cards.
+    more: str | None = Field(default=None, max_length=300)
+
+
+class BriefAnalysts(BaseModel):
+    eyebrow: str = Field(max_length=200)
+    title: str = Field(max_length=300)
+    columns: list[str] = Field(default_factory=list, max_length=8)
+    rows: list[list[str]] = Field(default_factory=list, max_length=12)
+    methods_title: str = Field(default="", max_length=200)
+    methods: list[str] = Field(default_factory=list, max_length=6)
+
+
+class BriefReportExtras(BaseModel):
+    glance: list[BriefStat] = Field(default_factory=list, max_length=4)
+    time_label: str | None = Field(default=None, max_length=100)
+    distance_label: str | None = Field(default=None, max_length=100)
+    checks: BriefTextBlock | None = None
+    metrics: list[BriefStat] = Field(default_factory=list, max_length=4)
+    plain: BriefPlainWords | None = None
+    sensors: list[BriefSensorCard] = Field(default_factory=list, max_length=12)
+    chart_start: float | None = None
+    chart_end: float | None = None
+    windows: list[BriefChartWindow] = Field(default_factory=list, max_length=10)
+    sensor_caption: str | None = Field(default=None, max_length=600)
+    hotspots: BriefHotspots | None = None
+    heat_missing: str | None = Field(default=None, max_length=600)
+    linked: BriefTextBlock | None = None
+    analysts: BriefAnalysts | None = None
+
+
+class BriefExportIn(BriefNarrative):
+    """The edited narrative, plus the report sections worked out on screen."""
+
+    report: BriefReportExtras | None = None
+
+
+# --- Story map -------------------------------------------------------------
+
+StorySlotName = Literal["start_group", "process", "end_group"]
+STORY_CAPTION_MAX = 500
+
+
+class StoryPhotoOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    slot: StorySlotName
+    caption: str | None
+    image_url: str
+    created_at: datetime.datetime
+
+
+class StoryPhotoUpdate(BaseModel):
+    caption: str | None = Field(default=None, max_length=STORY_CAPTION_MAX)
+
+    @field_validator("caption")
+    @classmethod
+    def strip_caption(cls, value: str | None) -> str | None:
+        value = (value or "").strip()
+        return value or None
+
+
+class StoryRunOut(BaseModel):
+    """What the story map's opening slide says about the run."""
+
+    id: int
+    name: str | None
+    description: str | None
+    date: datetime.date | None
+    starting_time: datetime.time | None
+    starting_address: str | None
+    city: str | None
+    country: str | None
+    hub_name: str | None
+    project_name: str | None
+    distance_km: float | None
+    participant_count: int = 0
+
+
+class RunStoryOut(BaseModel):
+    """A run's story photos and whether its story map can open yet."""
+
+    run_id: int
+    run: StoryRunOut
+    photos: list[StoryPhotoOut]
+    has_gps_track: bool
+    #: Compulsory slots that still have no photo.
+    missing_slots: list[StorySlotName]
+    #: True once every compulsory slot has a photo and the run has a GPS track.
+    ready: bool

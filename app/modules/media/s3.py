@@ -405,6 +405,41 @@ def store_run_image(
     )
 
 
+def store_run_story_image(run_name: str, content: bytes) -> str:
+    """Resize one story-map photo and store it beside the run's other images.
+
+    The key sits under ``<root>/runs/`` so the public run-image route and the
+    CDN rewrite serve it like any other run image. Returns the object key.
+    """
+
+    if not content or len(content) > MAX_RUN_IMAGE_BYTES:
+        raise ValueError("Image must be between 1 byte and 10 MB.")
+    resized = resize_project_image(content)
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    object_key = f"{root}/runs/{_slug(run_name, 'run')}/story/{uuid4().hex}.jpg"
+    try:
+        get_s3_client().put_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Body=resized,
+            ContentType="image/jpeg",
+            CacheControl="public, max-age=31536000, immutable",
+        )
+    except (BotoCoreError, ClientError) as exc:
+        raise S3UploadError("Could not store the S3 object.") from exc
+    return object_key
+
+
+def delete_run_image(object_key: str) -> None:
+    """Remove a run image we stored. A missing object is not an error."""
+
+    validated_key = validate_run_image_key(object_key)
+    try:
+        get_s3_client().delete_object(Bucket=settings.S3_BUCKET_NAME, Key=validated_key)
+    except (BotoCoreError, ClientError) as exc:
+        raise S3UploadError("Could not delete the S3 object.") from exc
+
+
 def build_profile_image_key(data: ProfileImageUploadRequest) -> str:
     root = _slug(settings.FOLDER.strip("/"), "staging")
     filename = _safe_filename(data.file_name, data.content_type)

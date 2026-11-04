@@ -43,8 +43,8 @@ from app.modules.runs.schemas import (
     AssignableSensorOut,
     BookingOut,
     BriefDraftOut,
+    BriefExportIn,
     BriefFactsOut,
-    BriefNarrative,
     DeviceOut,
     HeatPointOut,
     HeatReadingsOut,
@@ -1263,9 +1263,11 @@ async def draft_brief(db: AsyncSession, run_id: int) -> BriefDraftOut:
 async def export_brief(
     db: AsyncSession,
     run_id: int,
-    narrative: BriefNarrative,
+    data: BriefExportIn,
 ) -> tuple[bytes, str]:
     facts = await get_brief_facts(db, run_id)
-    images, maps = await brief_visuals.load_assets(facts)
-    payload = brief_pptx.build_pptx(facts, narrative, images=images, maps=maps)
+    images, maps = await brief_visuals.load_assets(facts, data.report)
+    payload = brief_pptx.build_pptx(
+        facts, data, report=data.report, images=images, maps=maps
+    )
     return payload, brief_pptx.filename_for(facts)
