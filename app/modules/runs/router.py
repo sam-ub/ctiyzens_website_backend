@@ -13,6 +13,7 @@ Insight brief (authenticated brief authors):
 
 Story map (read: brief authors; photos: the run's hub coordinator and up):
 - GET /runs/{run_id}/story
+- POST /runs/{run_id}/story/photos/presign  (browser then uploads to S3 directly)
 - POST /runs/{run_id}/story/photos
 - PATCH /runs/{run_id}/story/photos/{photo_id}
 - DELETE /runs/{run_id}/story/photos/{photo_id}
@@ -25,20 +26,17 @@ from fastapi import (
     APIRouter,
     BackgroundTasks,
     Depends,
-    File,
-    Form,
     HTTPException,
     Query,
     Request,
     Response,
-    UploadFile,
     status,
 )
 
 from app.core.deps import CurrentUser, DbSession, OptionalCurrentUser, require_role
 from app.models.story import StorySlot
 from app.models.user import Role, User
-from app.modules.media.schemas import MAX_RUN_IMAGE_BYTES
+from app.modules.media.schemas import PresignUploadResponse
 from app.modules.rbac.permissions import BRIEF_GENERATOR_ROLES
 from app.modules.runs import service, story
 from app.modules.runs.google_route_import import (
@@ -73,6 +71,8 @@ from app.modules.runs.schemas import (
     RunReadingsOut,
     RunStoryOut,
     RunUpdate,
+    StoryPhotoCreate,
+    StoryPhotoPresign,
     StoryPhotoUpdate,
 )
 
@@ -405,29 +405,39 @@ async def get_run_story(run_id: int, db: DbSession, _: BriefAuthor):
     return await story.get_story(db, run_id)
 
 
+@router.post("/{run_id}/story/photos/presign", response_model=PresignUploadResponse)
+async def presign_story_photo(
+    run_id: int,
+    data: StoryPhotoPresign,
+    db: DbSession,
+    current_user: CurrentUser,
+):
+    """An S3 POST policy so the browser uploads the photo straight to S3."""
+
+    return await story.presign_story_photo(db, run_id, current_user, data)
+
+
 @router.post(
     "/{run_id}/story/photos",
     response_model=RunStoryOut,
     status_code=status.HTTP_201_CREATED,
 )
-async def upload_story_photo(
+async def add_story_photo(
     run_id: int,
+    data: StoryPhotoCreate,
     request: Request,
     db: DbSession,
     current_user: CurrentUser,
-    file: Annotated[UploadFile, File()],
-    slot: Annotated[StorySlot, Form()],
-    caption: Annotated[str | None, Form(max_length=600)] = None,
 ):
-    content = await file.read(MAX_RUN_IMAGE_BYTES + 1)
-    await file.close()
+    """Add a photo already uploaded with a presigned POST."""
+
     return await story.add_story_photo(
         db,
         run_id,
         current_user,
-        slot=slot,
-        caption=caption,
-        content=content,
+        slot=StorySlot(data.slot),
+        caption=data.caption,
+        object_key=data.object_key,
         stable_url_for=lambda key: str(request.url_for("get_run_image", object_key=key)),
     )
 

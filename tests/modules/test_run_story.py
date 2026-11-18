@@ -2,12 +2,13 @@ import datetime
 from types import SimpleNamespace
 
 import pytest
+from pydantic import ValidationError
 
 from app.core.exceptions import PermissionDeniedError
 from app.models.story import StorySlot
 from app.models.user import Role
 from app.modules.runs import story
-from app.modules.runs.schemas import StoryPhotoUpdate
+from app.modules.runs.schemas import StoryPhotoPresign, StoryPhotoUpdate
 
 
 def _photo(photo_id: int, slot: str, caption: str | None = None):
@@ -134,67 +135,152 @@ def fake_repo(monkeypatch):
     return rows
 
 
-@pytest.mark.asyncio
-async def test_coordinator_upload_stores_the_photo_and_returns_the_story(monkeypatch, fake_repo):
-    stored = {}
+STORY_KEY = "staging/runs/kamukunji-run/story/abc.jpg"
 
-    def store(run_name, content):
-        stored["run_name"] = run_name
-        stored["content"] = content
-        return "staging/runs/kamukunji-run/story/abc.jpg"
 
-    monkeypatch.setattr(story.s3, "store_run_story_image", store)
-    db = FakeDb()
+@pytest.fixture
+def staging(monkeypatch):
+    monkeypatch.setattr(story.s3.settings, "FOLDER", "staging")
 
-    out = await story.add_story_photo(
-        db,
+
+def _add(user, *, slot=StorySlot.START_GROUP, caption=None, object_key=STORY_KEY, db=None):
+    return story.add_story_photo(
+        db or FakeDb(),
         7,
-        _user(Role.HUB_COORDINATOR),
-        slot=StorySlot.START_GROUP,
-        caption="  ",
-        content=b"jpeg-bytes",
+        user,
+        slot=slot,
+        caption=caption,
+        object_key=object_key,
         stable_url_for=lambda key: f"https://api.example.org/media/run-images/{key}",
     )
 
-    assert stored == {"run_name": "Kamukunji Run", "content": b"jpeg-bytes"}
+
+@pytest.mark.asyncio
+async def test_coordinator_gets_an_upload_slot_in_the_runs_story_folder(monkeypatch, fake_repo, staging):
+    asked = {}
+
+    def presign(run_name, content_type):
+        asked.update(run_name=run_name, content_type=content_type)
+        return "policy"
+
+    monkeypatch.setattr(story.s3, "generate_run_story_upload", presign)
+    out = await story.presign_story_photo(
+        FakeDb(), 7, _user(Role.HUB_COORDINATOR), StoryPhotoPresign(content_type="image/jpeg", size_bytes=400_000)
+    )
+    assert out == "policy"
+    assert asked == {"run_name": "Kamukunji Run", "content_type": "image/jpeg"}
+
+
+def test_s3_policy_pins_the_story_folder_type_and_10_mb_cap(monkeypatch, staging):
+    captured = {}
+
+    class Client:
+        def generate_presigned_post(self, **kwargs):
+            captured.update(kwargs)
+            return {"url": "https://bucket.s3.amazonaws.com/", "fields": {"key": kwargs["Key"]}}
+
+    monkeypatch.setattr(story.s3, "get_s3_client", Client)
+    monkeypatch.setattr(story.s3.settings, "S3_BUCKET_NAME", "bucket")
+    monkeypatch.setattr(story.s3.settings, "MEDIA_CDN_URL", "https://cdn.example.org")
+
+    out = story.s3.generate_run_story_upload("Kamukunji Run", "image/jpeg")
+
+    assert out.object_key.startswith("staging/runs/kamukunji-run/story/")
+    assert out.object_key.endswith(".jpg")
+    assert out.file_url == f"https://cdn.example.org/{out.object_key}"
+    assert {"Content-Type": "image/jpeg"} in captured["Conditions"]
+    assert ["content-length-range", 1, 10 * 1024 * 1024] in captured["Conditions"]
+
+
+def test_presign_rejects_photos_over_10_mb():
+    with pytest.raises(ValidationError):
+        StoryPhotoPresign(content_type="image/jpeg", size_bytes=10 * 1024 * 1024 + 1)
+    with pytest.raises(ValidationError):
+        StoryPhotoPresign(content_type="image/heic", size_bytes=1000)
+
+
+@pytest.mark.asyncio
+async def test_run_leader_cannot_get_an_upload_slot(monkeypatch, fake_repo):
+    monkeypatch.setattr(story.s3, "generate_run_story_upload", lambda *_: pytest.fail("presigned"))
+    with pytest.raises(PermissionDeniedError):
+        await story.presign_story_photo(
+            FakeDb(), 7, _user(Role.RUN_LEADER), StoryPhotoPresign(content_type="image/jpeg", size_bytes=1)
+        )
+
+
+@pytest.mark.asyncio
+async def test_coordinator_adds_an_uploaded_photo_and_gets_the_story(monkeypatch, fake_repo, staging):
+    monkeypatch.setattr(story.s3, "run_image_size", lambda key: 380_000)
+    db = FakeDb()
+
+    out = await _add(_user(Role.HUB_COORDINATOR), caption="  ", db=db)
+
     row = db.added[0]
     assert row.slot == "start_group"
     assert row.caption is None
     assert row.uploaded_by_id == 11
-    assert row.image_url.endswith("/media/run-images/staging/runs/kamukunji-run/story/abc.jpg")
+    assert row.object_key == STORY_KEY
+    assert row.image_url.endswith(f"/media/run-images/{STORY_KEY}")
     assert db.commits == 1
     assert out.run_id == 7
     assert out.run.participant_count == 23
 
 
 @pytest.mark.asyncio
-async def test_run_leader_cannot_upload_story_photos(monkeypatch, fake_repo):
-    monkeypatch.setattr(story.s3, "store_run_story_image", lambda *_: pytest.fail("stored"))
-    with pytest.raises(PermissionDeniedError):
-        await story.add_story_photo(
-            FakeDb(),
-            7,
-            _user(Role.RUN_LEADER),
-            slot=StorySlot.END_GROUP,
-            caption=None,
-            content=b"x",
-            stable_url_for=str,
-        )
+async def test_photo_that_never_reached_s3_is_not_added(monkeypatch, fake_repo, staging):
+    monkeypatch.setattr(story.s3, "run_image_size", lambda key: None)
+    db = FakeDb()
+    with pytest.raises(story.StoryValidationError, match="didn't finish uploading"):
+        await _add(_user(Role.HUB_COORDINATOR), db=db)
+    assert db.added == []
 
 
 @pytest.mark.asyncio
-async def test_process_upload_without_caption_is_rejected_before_storing(monkeypatch, fake_repo):
-    monkeypatch.setattr(story.s3, "store_run_story_image", lambda *_: pytest.fail("stored"))
+@pytest.mark.parametrize(
+    "object_key",
+    [
+        "staging/runs/another-run/story/abc.jpg",
+        "staging/projects/p/stages/01-s/abc.jpg",
+        "staging/runs/kamukunji-run/story/../../other/abc.jpg",
+    ],
+)
+async def test_keys_outside_this_runs_story_folder_are_refused(monkeypatch, fake_repo, staging, object_key):
+    monkeypatch.setattr(story.s3, "run_image_size", lambda key: pytest.fail("checked S3"))
+    with pytest.raises(story.StoryValidationError, match="isn't for this run"):
+        await _add(_user(Role.ADMIN, hub_id=None), object_key=object_key)
+
+
+@pytest.mark.asyncio
+async def test_the_same_upload_cannot_be_added_twice(monkeypatch, fake_repo, staging):
+    fake_repo.append(SimpleNamespace(**{**vars(_photo(1, "start_group")), "object_key": STORY_KEY}))
+    monkeypatch.setattr(story.s3, "run_image_size", lambda key: 1000)
+    with pytest.raises(story.StoryValidationError, match="already"):
+        await _add(_user(Role.HUB_COORDINATOR), slot=StorySlot.END_GROUP)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("slot", [StorySlot.START_GROUP, StorySlot.END_GROUP])
+async def test_a_group_slot_holds_only_one_photo(monkeypatch, fake_repo, staging, slot):
+    fake_repo.append(_photo(1, slot.value))
+    monkeypatch.setattr(story.s3, "run_image_size", lambda key: pytest.fail("checked S3"))
+    db = FakeDb()
+    with pytest.raises(story.StoryValidationError, match="already has an"):
+        await _add(_user(Role.HUB_COORDINATOR), slot=slot, db=db)
+    assert db.added == []
+
+
+@pytest.mark.asyncio
+async def test_run_leader_cannot_add_story_photos(monkeypatch, fake_repo, staging):
+    monkeypatch.setattr(story.s3, "run_image_size", lambda key: pytest.fail("checked S3"))
+    with pytest.raises(PermissionDeniedError):
+        await _add(_user(Role.RUN_LEADER), slot=StorySlot.END_GROUP)
+
+
+@pytest.mark.asyncio
+async def test_process_photo_without_caption_is_rejected_before_checking_s3(monkeypatch, fake_repo, staging):
+    monkeypatch.setattr(story.s3, "run_image_size", lambda key: pytest.fail("checked S3"))
     with pytest.raises(story.StoryValidationError):
-        await story.add_story_photo(
-            FakeDb(),
-            7,
-            _user(Role.ADMIN, hub_id=None),
-            slot=StorySlot.PROCESS,
-            caption=None,
-            content=b"x",
-            stable_url_for=str,
-        )
+        await _add(_user(Role.ADMIN, hub_id=None), slot=StorySlot.PROCESS)
 
 
 @pytest.mark.asyncio

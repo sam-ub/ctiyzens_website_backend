@@ -34,6 +34,8 @@ TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 TILE = 256
 MAX_IMAGE_BYTES = 8_000_000
 SPOTTERON_HOST = "dl.spotteron.com"
+# Run photos uploaded through the old WordPress site (run cover images).
+WORDPRESS_PHOTO_HOSTS = frozenset({"cityzens.urbanbetter.science", "urbanbetter.science"})
 PHOTO_CONCURRENCY = 3
 PHOTO_ATTEMPTS = 3
 _IMAGE_SIGNATURES = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a")
@@ -125,6 +127,10 @@ def image_urls(facts: BriefFactsOut, report: BriefReportExtras | None = None) ->
         for item in report.hotspots.items:
             for url in item.photos:
                 add(url)
+    if report is not None and report.heat is not None:
+        for item in report.heat.hotspot_items:
+            for url in item.photos:
+                add(url)
     return ordered
 
 
@@ -150,15 +156,16 @@ def gallery_urls(facts: BriefFactsOut) -> list[str]:
 def image_host_allowed(url: str, *, initial: bool) -> bool:
     """Limit which URLs the export will download.
 
-    The first request has to be Spotteron or our own media CDN. Redirects may
-    leave that host (image CDNs do) but must stay on public HTTPS names.
+    The first request has to be Spotteron, our own media CDN, or the Cityzens
+    WordPress site (older run photos). Redirects may leave that host (image
+    CDNs do) but must stay on public HTTPS names.
     """
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower().rstrip(".")
     if parsed.scheme != "https" or not host:
         return False
     if initial:
-        return host == SPOTTERON_HOST or host == _cdn_host()
+        return host == SPOTTERON_HOST or host in WORDPRESS_PHOTO_HOSTS or host == _cdn_host()
     if host in {"localhost"} or host.endswith((".local", ".internal")):
         return False
     try:

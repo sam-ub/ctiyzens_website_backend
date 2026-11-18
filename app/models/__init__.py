@@ -6,6 +6,7 @@ from app.models.aircast import (
     DeviceCondition,
     DeviceReportStatus,
 )
+from app.models.blog import BlogCategory, BlogPost, BlogStatus
 from app.models.feedback import Feedback
 from app.models.heat import HeatReading
 from app.models.hub import Hub
@@ -31,6 +32,9 @@ __all__ = [
     "AircastDeviceReport",
     "AircastSession",
     "AircastSessionMeasurement",
+    "BlogCategory",
+    "BlogPost",
+    "BlogStatus",
     "DeviceCondition",
     "DeviceReportStatus",
     "Feedback",
