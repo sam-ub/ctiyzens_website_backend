@@ -26,6 +26,9 @@ from app.modules.runs.brief_visuals import (
 )
 from app.modules.runs.schemas import (
     AirQualityFacts,
+    BriefHeat,
+    BriefHeatBand,
+    BriefHeatTile,
     BriefAnalysts,
     BriefChartWindow,
     BriefFactsOut,
@@ -255,7 +258,7 @@ def test_pptx_follows_the_on_screen_sections() -> None:
         for shape in slide.shapes
         if shape.shape_type == MSO_SHAPE_TYPE.PICTURE
     ]
-    # Navy cover, plus the sensor chart. No coordinates, so the map is a placeholder.
+    # Template cover logo, plus the sensor chart. No coordinates, so the map is a placeholder.
     assert len(pictures) >= 2
 
 
@@ -454,3 +457,69 @@ def test_remote_image_hosts_are_limited() -> None:
     assert not image_host_allowed("http://dl.spotteron.com/m/s/a.jpg", initial=True)
     assert not image_host_allowed("https://169.254.169.254/latest", initial=True)
     assert not image_host_allowed("https://localhost/secret.png", initial=False)
+
+
+def test_pptx_is_built_on_the_cityzens_template() -> None:
+    payload = build_pptx(_facts(), _narrative())
+    presentation = Presentation(io.BytesIO(payload))
+    slides = list(presentation.slides)
+
+    # 13.333 × 7.5 in, scaled up from the Google Slides template.
+    assert round(presentation.slide_width / 914400, 2) == 13.33
+    # Cover: the template's logo; last slide: the template's "Thank you".
+    assert any(shape.shape_type == MSO_SHAPE_TYPE.PICTURE for shape in slides[0].shapes)
+    assert "Thank You" in "".join(
+        shape.text_frame.text for shape in slides[-1].shapes if shape.has_text_frame
+    )
+    # The template's own sample slides are not left in the deck.
+    assert "The UrbanBetter Cityzens initiative" not in _deck_text(payload)
+    assert "AT A GLANCE" in _deck_text(payload)
+
+
+def test_pptx_shows_heat_stress_when_the_report_sends_it() -> None:
+    report = _report()
+    report.heat = BriefHeat(
+        section_title="Heat stress, temperature and humidity",
+        note="The heat index is how hot it feels in the shade.",
+        tiles=[BriefHeatTile(label="Typical feels-like", value="35.8 °C", note="Extreme caution", colour="#E68A2A")],
+        time_title="Time at each heat level",
+        bands=[
+            BriefHeatBand(label="Caution", minutes=8, colour="#E3C42A"),
+            BriefHeatBand(label="Extreme caution", minutes=57, colour="#E68A2A"),
+        ],
+        finding="The walk mostly felt like 35.8 °C (Extreme caution).",
+        hotspots_title="Heat hotspots",
+        hotspots_intro="We cut the route into 200 m pieces.",
+        hotspot_items=[
+            BriefHotspotCard(
+                rank=1,
+                name="Pariola Street",
+                levels=["+3 °C hotter than around it", "Felt like 38.9 °C · Extreme caution"],
+            )
+        ],
+        checks_title="Heat data checks",
+        checks=["4 heat loggers matched to an AirBeam route."],
+    )
+    text = _deck_text(build_pptx(_facts(), _narrative(), report=report))
+
+    assert "Heat stress, temperature and humidity" in text
+    assert "35.8 °C" in text
+    assert "Extreme caution · 57 min" in text
+    assert "Pariola Street" in text
+    assert "HEAT DATA CHECKS" in text
+
+
+def test_long_text_shrinks_instead_of_being_cut() -> None:
+    narrative = _narrative()
+    narrative.what_we_did = "We walked the route and logged what we saw. " * 18
+    text = _deck_text(build_pptx(_facts(), narrative))
+
+    assert narrative.what_we_did.strip().split()[-1] in text
+    assert "…" not in text.split("Introduction to the run", 1)[1].split("Methodology", 1)[0]
+
+
+def test_wordpress_run_photos_are_allowed() -> None:
+    assert image_host_allowed(
+        "https://cityzens.urbanbetter.science/wp-content/uploads/run.jpg", initial=True
+    )
+    assert not image_host_allowed("https://example.com/run.jpg", initial=True)

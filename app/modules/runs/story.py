@@ -24,11 +24,13 @@ from app.models.run import Run
 from app.models.story import REQUIRED_STORY_SLOTS, RunStoryPhoto, StorySlot
 from app.models.user import Role, User
 from app.modules.media import s3
+from app.modules.media.schemas import PresignUploadResponse
 from app.modules.runs import repository
 from app.modules.runs.schemas import (
     STORY_CAPTION_MAX,
     RunStoryOut,
     StoryPhotoOut,
+    StoryPhotoPresign,
     StoryPhotoUpdate,
     StoryRunOut,
 )
@@ -140,6 +142,43 @@ async def get_story(db: AsyncSession, run_id: int) -> RunStoryOut:
     )
 
 
+def _story_folder(run: Run) -> str:
+    return run.run_name or f"run-{run.id}"
+
+
+def _check_room(photos: list[RunStoryPhoto]) -> None:
+    if len(photos) >= MAX_STORY_PHOTOS:
+        raise StoryValidationError(
+            f"A story can hold up to {MAX_STORY_PHOTOS} photos. Remove one first."
+        )
+
+
+async def presign_story_photo(
+    db: AsyncSession,
+    run_id: int,
+    user: User,
+    data: StoryPhotoPresign,
+) -> PresignUploadResponse:
+    """A one-off S3 POST policy so the browser can upload a photo directly.
+
+    Photos never pass through the web app's /api proxy, whose host caps
+    request bodies well below a phone photo.
+    """
+
+    run = await _editable_run(db, run_id, user)
+    _check_room(await repository.list_story_photos(db, run.id))
+    try:
+        return await run_in_threadpool(
+            s3.generate_run_story_upload, _story_folder(run), data.content_type
+        )
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise ServiceUnavailableError("Media uploads are not configured.") from exc
+    except s3.S3PresignError as exc:
+        logger.exception("Could not generate S3 story-photo upload policy")
+        raise ServiceUnavailableError("Media upload service is unavailable.") from exc
+
+
 async def add_story_photo(
     db: AsyncSession,
     run_id: int,
@@ -147,10 +186,10 @@ async def add_story_photo(
     *,
     slot: StorySlot,
     caption: str | None,
-    content: bytes,
+    object_key: str,
     stable_url_for,
 ) -> RunStoryOut:
-    """Store one photo and return the run's updated story.
+    """Add a photo the browser has uploaded to S3 and return the updated story.
 
     ``stable_url_for(object_key)`` builds the API's public run-image URL; the
     router passes it in because only the request knows the API's own host.
@@ -159,33 +198,41 @@ async def add_story_photo(
     run = await _editable_run(db, run_id, user)
     cleaned = clean_caption(slot, caption)
     existing = await repository.list_story_photos(db, run.id)
-    if len(existing) >= MAX_STORY_PHOTOS:
+    _check_room(existing)
+
+    key = object_key.strip()
+    if not key.startswith(s3.run_story_prefix(_story_folder(run))) or ".." in key.split("/"):
+        raise StoryValidationError("That upload isn't for this run. Upload the photo again.")
+    if any(photo.object_key == key for photo in existing):
+        raise StoryValidationError("This photo is already in the story.")
+    # The story map shows one start and one end group photo; a second would
+    # never appear, so the slot has to be emptied before it takes a new one.
+    if slot in REQUIRED_STORY_SLOTS and any(photo.slot == slot.value for photo in existing):
+        name = "start" if slot == StorySlot.START_GROUP else "end"
         raise StoryValidationError(
-            f"A story can hold up to {MAX_STORY_PHOTOS} photos. Remove one first."
+            f"This run already has an {name} group photo. Remove it first to use a different one."
         )
 
     try:
-        object_key = await run_in_threadpool(
-            s3.store_run_story_image, run.run_name or f"run-{run.id}", content
-        )
+        size = await run_in_threadpool(s3.run_image_size, key)
     except ValueError as exc:
-        raise StoryValidationError(
-            "Choose a valid JPG, PNG, WebP or AVIF image up to 10 MB."
-        ) from exc
+        raise StoryValidationError("That upload isn't for this run. Upload the photo again.") from exc
     except s3.S3ConfigurationError as exc:
         logger.error("S3 media configuration is incomplete: %s", exc)
         raise ServiceUnavailableError("Media uploads are not configured.") from exc
-    except s3.S3UploadError as exc:
-        logger.exception("Could not store story photo in S3")
+    except s3.S3DownloadError as exc:
+        logger.exception("Could not check story photo in S3")
         raise ServiceUnavailableError("Media upload service is unavailable.") from exc
+    if not size:
+        raise StoryValidationError("The photo didn't finish uploading. Please try again.")
 
     db.add(
         RunStoryPhoto(
             run_id=run.id,
             slot=slot.value,
             caption=cleaned,
-            image_url=stable_url_for(object_key),
-            object_key=object_key,
+            image_url=stable_url_for(key),
+            object_key=key,
             uploaded_by_id=user.id,
         )
     )

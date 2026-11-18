@@ -1,16 +1,21 @@
-"""Build a Cityzens insight-brief PowerPoint that follows the on-screen report."""
+"""Build a Cityzens insight-brief PowerPoint that follows the on-screen report.
+
+The deck is built on the team's slide template (see brief_template): the
+cover, cyan "at a glance" page, striped content pages, framed map pages and
+the closing "Thank you" slide all come from that file.
+"""
 from __future__ import annotations
 
 import io
 import re
 from datetime import date, time
 
-from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Emu, Inches, Pt
 
+from app.modules.runs.brief_template import SLIDE_W, Deck, open_deck
 from app.modules.runs.brief_visuals import (
     CHART_WIDTH,
     HOTSPOT_MAP_HEIGHT,
@@ -26,6 +31,7 @@ from app.modules.runs.brief_visuals import (
 from app.modules.runs.schemas import (
     BriefAnalysts,
     BriefFactsOut,
+    BriefHeat,
     BriefHotspotCard,
     BriefHotspots,
     BriefNarrative,
@@ -37,10 +43,20 @@ from app.modules.runs.schemas import (
 )
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
-SLIDE_W = 13.333
-SLIDE_H = 7.5
 MARGIN = 0.55
 CONTENT_W = SLIDE_W - MARGIN * 2
+# Headings sit to the right of the template's logo mark (top-left).
+HEAD_LEFT = 1.3
+HEAD_W = SLIDE_W - HEAD_LEFT - MARGIN
+# Striped pages: content stays above the pattern along the bottom.
+CONTENT_BOTTOM = 6.5
+# The white panel on framed pages (map, gallery).
+PANEL_LEFT = 0.45
+PANEL_TOP = 1.88
+PANEL_W = 12.41
+PANEL_H = 5.21
+FONT = "Arial"
+HEAD_FONT = "Inter ExtraBold"
 
 NAVY = RGBColor(0x01, 0x13, 0x43)
 ORANGE = RGBColor(0xF3, 0x72, 0x2E)
@@ -48,7 +64,6 @@ CYAN = RGBColor(0x25, 0xA9, 0xE0)
 WHITE = RGBColor(0xFF, 0xFF, 0xFF)
 MUTED = RGBColor(0x4D, 0x5A, 0x6E)
 PALE = RGBColor(0x9F, 0xB3, 0xCE)
-PAGE = RGBColor(0xF5, 0xF7, 0xFB)
 VIOLET = RGBColor(0x6D, 0x4B, 0xD6)
 CYAN_WASH = RGBColor(0xE7, 0xF6, 0xFC)
 ORANGE_WASH = RGBColor(0xFE, 0xF3, 0xEC)
@@ -112,14 +127,14 @@ def build_pptx(
     """
     images = images or {}
     maps = maps or {}
-    presentation = Presentation()
-    presentation.slide_width = Inches(SLIDE_W)
-    presentation.slide_height = Inches(SLIDE_H)
-    presentation.core_properties.title = facts.run_name or "Cityzens insight brief"
-    presentation.core_properties.author = "Cityzens"
-    presentation.core_properties.subject = "Cityzens insight brief"
+    presentation = open_deck()
+    properties = presentation.presentation.core_properties
+    properties.title = facts.run_name or "Cityzens insight brief"
+    properties.author = "Cityzens"
+    properties.subject = "Cityzens insight brief"
 
-    _cover_slide(presentation, facts, narrative, images, report)
+    _cover_slide(presentation, facts, report)
+    _glance_slide(presentation, facts, narrative, report)
     _introduction_slide(presentation, facts, narrative, images)
     _methodology_slide(presentation, facts, report)
     if report is not None and report.checks is not None and report.checks.items:
@@ -134,8 +149,11 @@ def build_pptx(
     if report is not None and report.hotspots is not None:
         _hotspot_map_slide(presentation, report.hotspots, maps.get(HOTSPOT_MAP_KEY))
         _hotspot_card_slides(presentation, report.hotspots, images)
-    if facts.heat.has_data:
-        _heat_slide(presentation, facts)
+    heat = report.heat if report is not None else None
+    if facts.heat.has_data or heat is not None:
+        _heat_slide(presentation, facts, heat)
+        if heat is not None and (heat.hotspot_items or heat.hotspots_none):
+            _heat_hotspot_slides(presentation, heat, images)
     else:
         _no_heat_slide(presentation, report.heat_missing if report is not None else None)
     _observations_slide(presentation, facts, narrative, report.linked if report is not None else None)
@@ -151,44 +169,47 @@ def build_pptx(
     _summary_slide(presentation, narrative)
     if report is not None and report.analysts is not None:
         _analysts_slide(presentation, report.analysts)
+    presentation.page("thanks")
+    presentation.finish()
 
     buffer = io.BytesIO()
-    presentation.save(buffer)
+    presentation.presentation.save(buffer)
     return buffer.getvalue()
 
 
-def _cover_slide(
-    presentation,
+def _cover_slide(presentation: Deck, facts: BriefFactsOut, report: BriefReportExtras | None) -> None:
+    """The template cover: pattern above, logo and the run below."""
+    slide = presentation.page("cover")
+    left = 4.6
+    width = SLIDE_W - left - MARGIN
+    _text(slide, left, 5.2, width, 0.3, "CITYZENS INSIGHT BRIEF", 12, ORANGE, bold=True)
+    name = facts.run_name or f"Run {facts.run_id}"
+    size = _fit_size(name, 30, width, 1.05, minimum=18)
+    _text(slide, left, 5.5, width, 1.1, _clip(name, 140), size, NAVY, bold=True, font=HEAD_FONT)
+    _text(slide, left, 6.72, width, 0.4, _clip("  ·  ".join(_meta(facts, report)), 160), 13, MUTED)
+
+
+def _glance_slide(
+    presentation: Deck,
     facts: BriefFactsOut,
     narrative: BriefNarrative,
-    images: dict[str, bytes],
     report: BriefReportExtras | None,
 ) -> None:
-    slide = _blank(presentation, NAVY)
-    photo = images.get(facts.run_image) if facts.run_image else None
-    _picture(slide, render_cover(photo), 0, 0, SLIDE_W, SLIDE_H)
-
-    _text(
-        slide, 0.7, 0.48, 6.5, 0.38,
-        "CITYZENS INSIGHT BRIEF", 13, CYAN, bold=True,
-    )
-    _text(
-        slide, 0.7, 1.15, 11.6, 1.7,
-        _clip(facts.run_name or f"Run {facts.run_id}", 140),
-        40, WHITE, bold=True,
-    )
+    """The headline and the four numbers on the template's cyan page."""
+    slide = presentation.page("glance")
+    _text(slide, HEAD_LEFT, 0.45, HEAD_W, 0.32, "AT A GLANCE", 13, NAVY, bold=True)
     glance = report.glance if report is not None else []
-    _text(
-        slide, 0.7, 3.05 if not glance else 2.85, 10.5, 1.15 if not glance else 1.0,
-        _clip(narrative.headline, 280), 18 if not glance else 16, CYAN,
-    )
+    headline = narrative.headline
+    box_h = 1.7 if glance else 3.0
+    size = _fit_size(headline, 30, CONTENT_W - 0.2, box_h, minimum=16)
+    _text(slide, MARGIN + 0.2, 1.3, CONTENT_W - 0.2, box_h, _clip(headline, 400), size, WHITE, bold=True, font=HEAD_FONT)
     if glance:
         gap = 0.16
         width = (CONTENT_W - gap * (len(glance) - 1)) / len(glance)
         note_colours = (GOLD, PALE, PEACH, PALE)
         for index, stat in enumerate(glance):
             left = MARGIN + index * (width + gap)
-            tile = _card(slide, left, 4.15, width, 1.55, GLANCE_HOT if index == 2 else GLANCE, radius=0.14)
+            tile = _card(slide, left, 3.25, width, 1.75, GLANCE_HOT if index == 2 else NAVY, radius=0.12)
             lines = [
                 (stat.label.upper(), 10, PEACH if index == 2 else PALE, True),
                 (stat.value, 24, WHITE, True),
@@ -196,7 +217,16 @@ def _cover_slide(
             if stat.note:
                 lines.append((_clip(stat.note, 90), 11, note_colours[index % 4], False))
             _fill(tile, lines)
+    meta = _meta(facts, report)
+    column = CONTENT_W / max(len(meta), 1)
+    for index, item in enumerate(meta):
+        left = MARGIN + index * column
+        _rect(slide, left, 5.62, 0.12, 0.12, NAVY)
+        _text(slide, left + 0.24, 5.5, column - 0.35, 0.55, _clip(item, 48), 13, WHITE, bold=True)
+    _text(slide, 7.4, 6.8, 5.4, 0.32, "Cityzens  ·  UrbanBetter", 12, NAVY, bold=True, align=PP_ALIGN.RIGHT)
 
+
+def _meta(facts: BriefFactsOut, report: BriefReportExtras | None) -> list[str]:
     place = ", ".join(
         part for part in (facts.starting_address or facts.city, facts.country) if part
     ) or "—"
@@ -205,17 +235,11 @@ def _cover_slide(
         distance = report.distance_label
     else:
         distance = "Distance not recorded" if facts.distance_km is None else f"{facts.distance_km} km"
-    meta = [place, _long_date(facts.date), time_label, distance]
-    column = CONTENT_W / 4
-    for index, item in enumerate(meta):
-        left = MARGIN + index * column
-        _rect(slide, left, 6.15, 0.12, 0.12, ORANGE)
-        _text(slide, left + 0.24, 6.02, column - 0.35, 0.55, _clip(item, 48), 13, WHITE)
-    _text(slide, 8.4, 6.85, 4.4, 0.32, "Cityzens  ·  UrbanBetter", 12, PALE, align=PP_ALIGN.RIGHT)
+    return [place, _long_date(facts.date), time_label, distance]
 
 
 def _introduction_slide(presentation, facts: BriefFactsOut, narrative: BriefNarrative, images: dict[str, bytes]) -> None:
-    slide = _blank(presentation, PAGE)
+    slide = _blank(presentation, "content")
     _heading(slide, "01", "Introduction to the run")
     photo = images.get(facts.run_image) if facts.run_image else None
     text_left = MARGIN
@@ -225,7 +249,8 @@ def _introduction_slide(presentation, facts: BriefFactsOut, narrative: BriefNarr
         if _picture(slide, fitted, MARGIN, 1.5, 5.35, 4.01):
             text_left = 6.15
             text_width = SLIDE_W - text_left - MARGIN
-    _text(slide, text_left, 1.5, text_width, 2.15, _clip(narrative.what_we_did, 700), 16, MUTED)
+    intro = _clip(narrative.what_we_did, 1600)
+    _text(slide, text_left, 1.5, text_width, 2.15, intro, _fit_size(intro, 16, text_width, 2.15), MUTED)
     chips = [
         facts.hub_name,
         facts.project_name,
@@ -235,14 +260,16 @@ def _introduction_slide(presentation, facts: BriefFactsOut, narrative: BriefNarr
     chip_bottom = _chips(slide, [chip for chip in chips if chip], text_left, 3.8, text_width)
     if facts.run_description:
         _rect(slide, text_left, chip_bottom + 0.2, 0.06, 0.85, ORANGE)
+        description = _clip(facts.run_description, 600)
+        height = max(0.6, CONTENT_BOTTOM - chip_bottom - 0.2)
         _text(
-            slide, text_left + 0.2, chip_bottom + 0.15, text_width - 0.2, 1.15,
-            _clip(facts.run_description, 280), 13, MUTED,
+            slide, text_left + 0.2, chip_bottom + 0.15, text_width - 0.2, height,
+            description, _fit_size(description, 13, text_width - 0.2, height), MUTED,
         )
 
 
 def _methodology_slide(presentation, facts: BriefFactsOut, report: BriefReportExtras | None) -> None:
-    slide = _blank(presentation, PAGE)
+    slide = _blank(presentation, "content")
     _heading(slide, "02", "Methodology")
     _text(slide, MARGIN, 1.4, CONTENT_W, 0.7, METHODOLOGY, 14, MUTED)
     air = facts.air_quality
@@ -288,10 +315,10 @@ def _methodology_slide(presentation, facts: BriefFactsOut, report: BriefReportEx
 
 
 def _checks_slide(presentation, checks: BriefTextBlock) -> None:
-    slide = _blank(presentation, PAGE)
+    slide = _blank(presentation, "content")
     _heading(slide, "02", _clip(checks.title, 80))
     items = checks.items[:10]
-    row = min(0.62, 5.2 / max(len(items), 1))
+    row = min(0.62, (CONTENT_BOTTOM - 1.35 - 0.5) / max(len(items), 1))
     _card(slide, MARGIN, 1.35, CONTENT_W, 0.5 + row * len(items), CHECK_WASH, radius=0.06, line=CHECK_LINE)
     size = 13 if row >= 0.5 else 11
     for index, item in enumerate(items):
@@ -302,7 +329,7 @@ def _checks_slide(presentation, checks: BriefTextBlock) -> None:
 
 
 def _air_summary_slide(presentation, facts: BriefFactsOut, report: BriefReportExtras | None) -> None:
-    slide = _blank(presentation, PAGE)
+    slide = _blank(presentation, "plain")
     _heading(slide, "03", "Air-quality evidence")
     air = facts.air_quality
     if not air.has_data and (report is None or not report.metrics):
@@ -349,7 +376,8 @@ def _air_summary_slide(presentation, facts: BriefFactsOut, report: BriefReportEx
     left_w = CONTENT_W * 0.54
     _card(slide, MARGIN, top, left_w, height, SOFT, radius=0.08)
     _text(slide, MARGIN + 0.25, top + 0.2, left_w - 0.5, 0.3, plain.title.upper(), 10, MUTED, bold=True)
-    _text(slide, MARGIN + 0.25, top + 0.5, left_w - 0.5, 1.85, _clip(plain.text, 520), 13, NAVY)
+    plain_text = _clip(plain.text, 1200)
+    _text(slide, MARGIN + 0.25, top + 0.5, left_w - 0.5, 1.85, plain_text, _fit_size(plain_text, 13, left_w - 0.5, 1.85), NAVY)
     bar_top = top + height - 0.72
     bar_left = MARGIN + 0.25
     bar_w = left_w - 0.5
@@ -382,7 +410,7 @@ def _air_summary_slide(presentation, facts: BriefFactsOut, report: BriefReportEx
 
 
 def _sensor_slide(presentation, sensor: SensorFacts, index: int, route: bytes | None) -> None:
-    slide = _blank(presentation, PAGE)
+    slide = _blank(presentation, "plain")
     _heading(slide, "03", "Air-quality evidence")
     _text(slide, MARGIN, 1.15, 7.2, 0.28, f"SENSOR {index}", 11, ORANGE, bold=True)
     _text(slide, MARGIN, 1.38, 7.2, 0.4, _clip(sensor.name, 60), 20, NAVY, bold=True)
@@ -419,7 +447,7 @@ def _report_sensor_slide(
     index: int,
     route: bytes | None,
 ) -> None:
-    slide = _blank(presentation, PAGE)
+    slide = _blank(presentation, "plain")
     _heading(slide, "03", "Air-quality evidence")
     _text(slide, MARGIN, 1.12, 6.2, 0.28, f"SENSOR {index + 1}", 11, ORANGE, bold=True)
     _text(slide, MARGIN, 1.34, 6.2, 0.4, _clip(card.name, 48), 20, NAVY, bold=True)
@@ -467,32 +495,39 @@ def _report_sensor_slide(
 
 
 def _hotspot_map_slide(presentation, hotspots: BriefHotspots, route: bytes | None) -> None:
-    slide = _blank(presentation, PAGE)
+    slide = _blank(presentation, "framed")
     _heading(slide, "04", _clip(hotspots.title, 70), eyebrow=hotspots.eyebrow)
+    # Inside the template's framed white panel: intro, map, legend.
     intro = hotspots.intro if not hotspots.none else f"{hotspots.intro}  {hotspots.none}"
-    _text(slide, MARGIN, 1.15, CONTENT_W, 0.95, _clip(intro, 600), 12, MUTED)
-    map_top = 2.15
-    map_height = CONTENT_W * HOTSPOT_MAP_HEIGHT / HOTSPOT_MAP_WIDTH
+    intro = _clip(intro, 900)
+    inner_left = PANEL_LEFT + 0.25
+    inner_w = PANEL_W - 0.5
+    _text(slide, inner_left, PANEL_TOP + 0.15, inner_w, 0.75, intro, _fit_size(intro, 11, inner_w, 0.75, minimum=8), MUTED)
+    map_top = PANEL_TOP + 0.98
+    map_height = PANEL_H - 0.98 - 0.5
+    map_width = min(inner_w, map_height * HOTSPOT_MAP_WIDTH / HOTSPOT_MAP_HEIGHT)
+    map_height = map_width * HOTSPOT_MAP_HEIGHT / HOTSPOT_MAP_WIDTH
+    map_left = PANEL_LEFT + (PANEL_W - map_width) / 2
     if route:
-        _picture(slide, route, MARGIN, map_top, CONTENT_W, map_height)
+        _picture(slide, route, map_left, map_top, map_width, map_height)
     else:
-        _placeholder(slide, MARGIN, map_top, CONTENT_W, map_height, "The route had no located readings to map.")
+        _placeholder(slide, map_left, map_top, map_width, map_height, "The route had no located readings to map.")
     legend = "   ·   ".join(part for part in [hotspots.map_title, *hotspots.legend] if part)
     if legend:
-        _text(slide, MARGIN, map_top + map_height + 0.08, CONTENT_W, 0.45, _clip(legend, 320), 10, MUTED)
+        _text(slide, inner_left, map_top + map_height + 0.07, inner_w, 0.35, _clip(legend, 320), 9, MUTED)
 
 
 def _hotspot_card_slides(presentation, hotspots: BriefHotspots, images: dict[str, bytes]) -> None:
     items = hotspots.items
     for first in range(0, len(items), HOTSPOT_CARDS_PER_SLIDE):
-        slide = _blank(presentation, PAGE)
+        slide = _blank(presentation, "plain")
         _heading(slide, "04", _clip(hotspots.title, 70), eyebrow=hotspots.eyebrow)
         chunk = items[first : first + HOTSPOT_CARDS_PER_SLIDE]
         for position, item in enumerate(chunk):
             _hotspot_card(slide, item, images, 1.2 + position * 1.95, 1.8)
         last = first + HOTSPOT_CARDS_PER_SLIDE >= len(items)
         if last and hotspots.more:
-            _text(slide, MARGIN, 7.05, CONTENT_W, 0.3, _clip(hotspots.more, 200), 10, MUTED)
+            _text(slide, MARGIN, 7.08, CONTENT_W, 0.3, _clip(hotspots.more, 200), 10, MUTED)
 
 
 def _hotspot_card(slide, item: BriefHotspotCard, images: dict[str, bytes], top: float, height: float) -> None:
@@ -533,14 +568,79 @@ def _hotspot_card(slide, item: BriefHotspotCard, images: dict[str, bytes], top: 
         _run(line, _clip(detail.value, 160), 11, NAVY, False)
 
 
-def _heat_slide(presentation, facts: BriefFactsOut) -> None:
-    slide = _blank(presentation, PAGE)
-    _heading(slide, "05", "Temperature and humidity")
+def _heat_slide(presentation: Deck, facts: BriefFactsOut, heat: BriefHeat | None) -> None:
+    slide = _blank(presentation, "content")
+    if heat is None:
+        _heading(slide, "05", "Temperature and humidity")
+        _heat_readings(slide, facts, top=1.35)
+        return
+
+    # Heat stress (Heat Index), as in the report's section 05.
+    _heading(slide, "05", _clip(heat.section_title or "Heat stress, temperature and humidity", 70))
+    if heat.note:
+        _text(slide, MARGIN, 1.25, CONTENT_W, 0.45, _clip(heat.note, 300), 12, MUTED)
+    tiles = heat.tiles[:4]
+    if tiles:
+        gap = 0.16
+        width = (CONTENT_W - gap * (len(tiles) - 1)) / len(tiles)
+        for index, tile in enumerate(tiles):
+            left = MARGIN + index * (width + gap)
+            accent = _rgb(tile.colour, NAVY)
+            card = _card(slide, left, 1.78, width, 1.25, WHITE, radius=0.12, line=LINE)
+            _rect(slide, left, 1.78, 0.09, 1.25, accent)
+            lines = [(tile.label.upper(), 10, MUTED, True), (tile.value, 22, NAVY, True)]
+            if tile.note:
+                lines.append((_clip(tile.note, 60), 11, _rgb(tile.text_colour, accent), True))
+            _fill(card, lines)
+            card.text_frame.margin_left = Inches(0.25)
+
+    top = 3.2
+    _card(slide, MARGIN, top, CONTENT_W, 1.6, SOFT, radius=0.08)
+    title = heat.time_title + (f"  ·  {heat.time_note}" if heat.time_note else "")
+    _text(slide, MARGIN + 0.25, top + 0.15, CONTENT_W - 0.5, 0.3, _clip(title, 160), 11, NAVY, bold=True)
+    bands = [band for band in heat.bands if band.minutes > 0]
+    total = sum(band.minutes for band in bands) or 1
+    x = MARGIN + 0.25
+    bar_w = CONTENT_W - 0.5
+    for band in bands:
+        segment = bar_w * band.minutes / total
+        _rect(slide, x, top + 0.52, segment, 0.2, _rgb(band.colour, NAVY))
+        x += segment
+    legend = _text(slide, MARGIN + 0.25, top + 0.82, CONTENT_W - 0.5, 0.28, "", 10, MUTED)
+    line = legend.text_frame.paragraphs[0]
+    for index, band in enumerate(heat.bands):
+        _run(line, ("      " if index else "") + "■ ", 11, _rgb(band.colour, NAVY), True)
+        _run(line, f"{band.label} · {round(band.minutes)} min", 10, MUTED if band.minutes >= 0.5 else PALE, False)
+    if heat.finding:
+        finding = _clip(heat.finding, 400)
+        _text(slide, MARGIN + 0.25, top + 1.12, CONTENT_W - 0.5, 0.42, finding, _fit_size(finding, 12, CONTENT_W - 0.5, 0.42, minimum=9), NAVY)
+
+    bottom_top = 4.98
+    height = CONTENT_BOTTOM - bottom_top
+    half = (CONTENT_W - 0.2) / 2
+    readings = _card(slide, MARGIN, bottom_top, half, height, WHITE, radius=0.08, line=LINE)
+    heat_facts = facts.heat
+    lines = [("TEMPERATURE AND HUMIDITY", 10, MUTED, True)]
+    if heat_facts.has_data:
+        lines += [
+            (f"Temperature  {heat_facts.mean_temperature} °C on average ({heat_facts.min_temperature}–{heat_facts.max_temperature} °C)", 12, NAVY, False),
+            (f"Humidity  {heat_facts.mean_humidity}% on average ({heat_facts.min_humidity}–{heat_facts.max_humidity}%)", 12, NAVY, False),
+            (f"{heat_facts.readings_count:,} readings from {heat_facts.sensor_count} paired heat logger{'s' if heat_facts.sensor_count != 1 else ''}", 11, MUTED, False),
+        ]
+    _fill(readings, lines)
+    checks = _card(slide, MARGIN + half + 0.2, bottom_top, half, height, CHECK_WASH, radius=0.08, line=CHECK_LINE)
+    check_lines = [((heat.checks_title or "Heat data checks").upper(), 10, CHECK_TEXT, True)]
+    check_lines += [(f"{index + 1}.  {_clip(item, 170)}", 10, NAVY, False) for index, item in enumerate(heat.checks[:4])]
+    _fill(checks, check_lines)
+
+
+def _heat_readings(slide, facts: BriefFactsOut, *, top: float) -> None:
+    """Temperature and humidity tiles (runs without a heat-index summary)."""
     heat = facts.heat
     groups = [
         (
             "Temperature",
-            1.35,
+            top,
             [
                 ("Temp points", f"{heat.readings_count:,}"),
                 ("Mean temperature", f"{heat.mean_temperature} °C"),
@@ -550,7 +650,7 @@ def _heat_slide(presentation, facts: BriefFactsOut) -> None:
         ),
         (
             "Humidity",
-            3.75,
+            top + 2.0,
             [
                 ("Hum points", f"{heat.readings_count:,}"),
                 ("Mean humidity", f"{heat.mean_humidity}%"),
@@ -561,17 +661,17 @@ def _heat_slide(presentation, facts: BriefFactsOut) -> None:
     ]
     gap = 0.16
     width = (CONTENT_W - gap * 3) / 4
-    for title, top, metrics in groups:
-        _text(slide, MARGIN, top, CONTENT_W, 0.35, title, 16, NAVY, bold=True)
+    for title, group_top, metrics in groups:
+        _text(slide, MARGIN, group_top, CONTENT_W, 0.35, title, 16, NAVY, bold=True)
         for index, (label, value) in enumerate(metrics):
             left = MARGIN + index * (width + gap)
-            shape = _card(slide, left, top + 0.4, width, 1.6, WHITE, radius=0.16, line=LINE)
+            shape = _card(slide, left, group_top + 0.4, width, 1.4, WHITE, radius=0.16, line=LINE)
             _fill(shape, [(label.upper(), 11, MUTED, True), (value, 22, NAVY, True)])
     paired = heat.sensors[:4]
     if paired:
         card_w = (CONTENT_W - gap * (len(paired) - 1)) / len(paired)
         for index, sensor in enumerate(paired):
-            shape = _card(slide, MARGIN + index * (card_w + gap), 6.0, card_w, 1.0, SOFT, radius=0.14)
+            shape = _card(slide, MARGIN + index * (card_w + gap), top + 4.0, card_w, 0.95, SOFT, radius=0.14)
             _fill(
                 shape,
                 [
@@ -587,8 +687,26 @@ def _heat_slide(presentation, facts: BriefFactsOut) -> None:
             )
 
 
+def _heat_hotspot_slides(presentation: Deck, heat: BriefHeat, images: dict[str, bytes]) -> None:
+    items = heat.hotspot_items
+    title = _clip(heat.hotspots_title or "Heat hotspots", 70)
+    intro = _clip(heat.hotspots_intro, 700)
+    chunks = [items[first : first + HOTSPOT_CARDS_PER_SLIDE] for first in range(0, len(items), HOTSPOT_CARDS_PER_SLIDE)] or [[]]
+    for chunk in chunks:
+        slide = _blank(presentation, "plain")
+        _heading(slide, "05", title, eyebrow="Heat stress")
+        if intro:
+            _text(slide, MARGIN, 1.2, CONTENT_W, 0.6, intro, _fit_size(intro, 11, CONTENT_W, 0.6, minimum=8), MUTED)
+        if not chunk:
+            box = _card(slide, MARGIN, 2.0, CONTENT_W, 1.1, SOFT, radius=0.1)
+            _fill(box, [(_clip(heat.hotspots_none or "No spot stood out.", 400), 14, MUTED, False)])
+            continue
+        for position, item in enumerate(chunk):
+            _hotspot_card(slide, item, images, 1.9 + position * 1.72, 1.6)
+
+
 def _no_heat_slide(presentation, message: str | None) -> None:
-    slide = _blank(presentation, PAGE)
+    slide = _blank(presentation, "content")
     _heading(slide, "05", "Temperature and humidity")
     box = _card(slide, MARGIN, 1.45, CONTENT_W, 1.2, SOFT, radius=0.1)
     _fill(box, [(_clip(message or NO_HEAT, 400), 15, MUTED, False)])
@@ -600,9 +718,10 @@ def _observations_slide(
     narrative: BriefNarrative,
     linked: BriefTextBlock | None,
 ) -> None:
-    slide = _blank(presentation, PAGE)
+    slide = _blank(presentation, "plain")
     _heading(slide, "06", "What people observed")
-    _text(slide, MARGIN, 1.35, CONTENT_W, 1.25, _clip(narrative.lived_experience, 520), 15, MUTED)
+    lived = _clip(narrative.lived_experience, 1200)
+    _text(slide, MARGIN, 1.35, CONTENT_W, 1.25, lived, _fit_size(lived, 15, CONTENT_W, 1.25), MUTED)
     observations = facts.observations
     gap = 0.2
     width = (CONTENT_W - gap) / 2
@@ -647,7 +766,7 @@ def _observations_slide(
 
 
 def _evidence_slide(presentation, title: str, accent: RGBColor, highlights: list[ObservationHighlight], images: dict[str, bytes]) -> None:
-    slide = _blank(presentation, PAGE)
+    slide = _blank(presentation, "plain")
     _heading(slide, "06", title)
     cards = highlights[:3]
     gap = 0.18
@@ -675,21 +794,21 @@ def _evidence_card(slide, highlight: ObservationHighlight, images: dict[str, byt
 
 
 def _gallery_slide(presentation, urls: list[str], images: dict[str, bytes]) -> None:
-    slide = _blank(presentation, PAGE)
+    slide = _blank(presentation, "framed")
     _heading(slide, "06", "From the streets")
     gap = 0.16
     count = len(urls)
-    side = min(2.7, (CONTENT_W - gap * (count - 1)) / count)
-    top = 2.15
+    side = min(2.7, (PANEL_W - 0.5 - gap * (count - 1)) / count)
+    top = PANEL_TOP + (PANEL_H - side) / 2
     row_width = count * side + (count - 1) * gap
-    left0 = MARGIN + (CONTENT_W - row_width) / 2
+    left0 = PANEL_LEFT + (PANEL_W - row_width) / 2
     for index, url in enumerate(urls):
         fitted = fit_photo(images[url], 640, 640, radius=22)
         _picture(slide, fitted, left0 + index * (side + gap), top, side, side)
 
 
 def _summary_slide(presentation, narrative: BriefNarrative) -> None:
-    slide = _blank(presentation, PAGE)
+    slide = _blank(presentation, "content")
     _heading(slide, "07", "Summary and recommendations")
     column_w = (CONTENT_W - 0.3) / 2
     _text(slide, MARGIN, 1.35, column_w, 0.32, "WHAT THE EVIDENCE SHOWS", 11, MUTED, bold=True)
@@ -701,19 +820,20 @@ def _summary_slide(presentation, narrative: BriefNarrative) -> None:
     _finding_list(
         slide, MARGIN + column_w + 0.3, 1.8, column_w, narrative.recommendations, numbered=False
     )
-    banner = _card(slide, MARGIN, 5.55, CONTENT_W, 1.45, ORANGE, radius=0.14)
+    ask = _clip(narrative.ask, 700)
+    banner = _card(slide, MARGIN, 5.05, CONTENT_W, 1.4, ORANGE, radius=0.14)
     _fill(
         banner,
         [
             ("ASK / NEXT STEP", 11, WHITE, True),
-            (_clip(narrative.ask, 360), 16, WHITE, True),
+            (ask, _fit_size(ask, 16, CONTENT_W - 0.3, 0.95, minimum=11), WHITE, True),
         ],
         align=PP_ALIGN.LEFT,
     )
 
 
 def _analysts_slide(presentation, analysts: BriefAnalysts) -> None:
-    slide = _blank(presentation, PAGE)
+    slide = _blank(presentation, "plain")
     _heading(slide, "08", _clip(analysts.title, 70), eyebrow=analysts.eyebrow)
     columns = analysts.columns
     rows = analysts.rows
@@ -770,7 +890,7 @@ def _analysts_slide(presentation, analysts: BriefAnalysts) -> None:
 
 def _finding_list(slide, left: float, top: float, width: float, items: list[str], *, numbered: bool) -> None:
     count = max(len(items), 1)
-    row = min(0.72, 3.5 / count)
+    row = min(0.72, 3.1 / count)
     for index, item in enumerate(items):
         y = top + index * row
         if numbered:
@@ -778,23 +898,22 @@ def _finding_list(slide, left: float, top: float, width: float, items: list[str]
             _fill(badge, [(str(index + 1), 11, WHITE, True)], align=PP_ALIGN.CENTER)
         else:
             _oval(slide, left + 0.08, y + 0.08, 0.14, CYAN)
-        _text(slide, left + 0.44, y - 0.04, width - 0.5, row, _clip(item, 180), 13, MUTED)
+        text = _clip(item, 400)
+        _text(slide, left + 0.44, y - 0.04, width - 0.5, row, text, _fit_size(text, 13, width - 0.5, row - 0.06, minimum=9), MUTED)
 
 
-def _blank(presentation, colour: RGBColor):
-    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
-    shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, Inches(SLIDE_W), Inches(SLIDE_H))
-    shape.fill.solid()
-    shape.fill.fore_color.rgb = colour
-    shape.line.fill.background()
-    _quiet(shape)
-    return slide
+def _blank(presentation: Deck, kind: str):
+    """A new page from the template: "content" (striped), "plain", or "framed"."""
+    return presentation.page(kind)
 
 
 def _heading(slide, number: str, title: str, *, eyebrow: str | None = None) -> None:
     label = f"{number}  ·  {eyebrow.upper()}" if eyebrow else number
-    _text(slide, MARGIN, 0.32, CONTENT_W, 0.28, label, 12, ORANGE, bold=True)
-    _text(slide, MARGIN, 0.55, CONTENT_W, 0.5, title, 26 if len(title) <= 50 else 22, NAVY, bold=True)
+    _text(slide, HEAD_LEFT, 0.34, HEAD_W, 0.28, label, 12, ORANGE, bold=True)
+    _text(
+        slide, HEAD_LEFT, 0.57, HEAD_W, 0.5, title, 24 if len(title) <= 50 else 20, NAVY,
+        bold=True, font=HEAD_FONT,
+    )
 
 
 def _card(slide, left: float, top: float, width: float, height: float, fill: RGBColor, *, radius: float = 0.15, line: RGBColor | None = None):
@@ -863,7 +982,7 @@ def _chips(slide, labels: list[str], left: float, top: float, width: float) -> f
     return y + 0.34
 
 
-def _text(slide, left, top, width, height, text, size, colour, *, bold=False, align=PP_ALIGN.LEFT):
+def _text(slide, left, top, width, height, text, size, colour, *, bold=False, align=PP_ALIGN.LEFT, font=FONT):
     box = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height))
     frame = box.text_frame
     frame.word_wrap = True
@@ -875,7 +994,7 @@ def _text(slide, left, top, width, height, text, size, colour, *, bold=False, al
     paragraph = frame.paragraphs[0]
     paragraph.alignment = align
     if text:
-        _run(paragraph, text, size, colour, bold)
+        _run(paragraph, text, size, colour, bold, font=font)
     return box
 
 
@@ -890,13 +1009,36 @@ def _fill(shape, lines: list[tuple[str, int, RGBColor, bool]], *, align=PP_ALIGN
         _run(paragraph, text, size, colour, bold)
 
 
-def _run(paragraph, text: str, size: int, colour: RGBColor, bold: bool) -> None:
+def _run(paragraph, text: str, size: int, colour: RGBColor, bold: bool, *, font: str = FONT) -> None:
     run = paragraph.add_run()
     run.text = text
     run.font.size = Pt(size)
     run.font.bold = bold
     run.font.color.rgb = colour
-    run.font.name = "Calibri"
+    run.font.name = font
+
+
+def _fit_size(text: str, size: int, width: float, height: float, *, minimum: int = 10) -> int:
+    """Largest font size (down to `minimum`) at which `text` should fit the box.
+
+    An estimate (average character about half the point size wide, lines 1.25×
+    the size), so long text shrinks instead of being cut off.
+    """
+    paragraphs = [part for part in (text or "").split("\n")] or [""]
+    current = size
+    while current > minimum:
+        per_line = max(1, int(width * 72 / (current * 0.5)))
+        lines = sum(max(1, -(-len(part) // per_line)) for part in paragraphs)
+        if lines * current * 1.25 / 72 <= height:
+            return current
+        current -= 1
+    return minimum
+
+
+def _rgb(value: str | None, fallback: RGBColor) -> RGBColor:
+    if value and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return RGBColor.from_string(value[1:].upper())
+    return fallback
 
 
 def _picture(slide, data: bytes | None, left: float, top: float, width: float, height: float) -> bool:

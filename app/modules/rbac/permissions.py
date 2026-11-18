@@ -50,6 +50,12 @@ DEVICE_NETWORK_MANAGER_ROLES: tuple[Role, ...] = (
     Role.HUB_SUPERVISOR,
     Role.ADMIN,
 )
+# Every Cityzen can write a blog post; these roles read and decide on them.
+# Like runs and story photos, supervisors are network-wide (not hub-scoped).
+BLOG_REVIEWER_ROLES: tuple[Role, ...] = (
+    Role.HUB_SUPERVISOR,
+    Role.ADMIN,
+)
 
 PERMISSIONS: dict[str, set[Role]] = {
     "admin:full_access": {Role.ADMIN},
@@ -70,4 +76,6 @@ PERMISSIONS: dict[str, set[Role]] = {
     "projects:create": set(PROJECT_CREATOR_ROLES),
     "runs:generate_brief": set(BRIEF_GENERATOR_ROLES),
     "data:agent": set(DATA_AGENT_ROLES),
+    "blog:write": set(Role),
+    "blog:review": set(BLOG_REVIEWER_ROLES),
 }

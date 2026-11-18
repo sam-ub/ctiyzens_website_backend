@@ -16,6 +16,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from app.core.config import settings
 from app.modules.media.schemas import (
+    MAX_BLOG_IMAGE_BYTES,
     MAX_DEVICE_REPORT_IMAGE_BYTES,
     MAX_FEEDBACK_IMAGE_BYTES,
     MAX_PARTNER_LOGO_BYTES,
@@ -43,6 +44,8 @@ PROJECT_MEDIA_CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 #: Path segment of the API's stable run-image URL (``/media/run-images/<key>``).
 RUN_IMAGE_MARKER = "/media/run-images/"
+#: Path segment of the API's stable blog-image URL (``/blog/images/<key>``).
+BLOG_IMAGE_MARKER = "/blog/images/"
 
 CONTENT_TYPE_EXTENSIONS: dict[str, set[str]] = {
     "image/jpeg": {".jpg", ".jpeg"},
@@ -405,29 +408,69 @@ def store_run_image(
     )
 
 
-def store_run_story_image(run_name: str, content: bytes) -> str:
-    """Resize one story-map photo and store it beside the run's other images.
+def run_story_prefix(run_name: str) -> str:
+    """Folder for one run's story-map photos, beside its other run images.
 
-    The key sits under ``<root>/runs/`` so the public run-image route and the
-    CDN rewrite serve it like any other run image. Returns the object key.
+    It sits under ``<root>/runs/`` so the public run-image route and the CDN
+    rewrite serve story photos like any other run image.
     """
 
-    if not content or len(content) > MAX_RUN_IMAGE_BYTES:
-        raise ValueError("Image must be between 1 byte and 10 MB.")
-    resized = resize_project_image(content)
     root = _slug(settings.FOLDER.strip("/"), "staging")
-    object_key = f"{root}/runs/{_slug(run_name, 'run')}/story/{uuid4().hex}.jpg"
+    return f"{root}/runs/{_slug(run_name, 'run')}/story/"
+
+
+def generate_run_story_upload(run_name: str, content_type: str) -> PresignUploadResponse:
+    """Return an S3 POST policy for one story photo, capped at 10 MB.
+
+    The browser uploads straight to S3 (like project photos) so phone photos
+    never pass through the web app's size-limited /api proxy.
+    """
+
+    extension = min(CONTENT_TYPE_EXTENSIONS[content_type], key=len)
+    object_key = f"{run_story_prefix(run_name)}{uuid4().hex}{extension}"
     try:
-        get_s3_client().put_object(
+        upload = get_s3_client().generate_presigned_post(
             Bucket=settings.S3_BUCKET_NAME,
             Key=object_key,
-            Body=resized,
-            ContentType="image/jpeg",
-            CacheControl="public, max-age=31536000, immutable",
+            Fields={
+                "Content-Type": content_type,
+                "Cache-Control": PROJECT_MEDIA_CACHE_CONTROL,
+            },
+            Conditions=[
+                {"Content-Type": content_type},
+                {"Cache-Control": PROJECT_MEDIA_CACHE_CONTROL},
+                ["content-length-range", 1, MAX_RUN_IMAGE_BYTES],
+            ],
+            ExpiresIn=UPLOAD_EXPIRES_SECONDS,
         )
-    except (BotoCoreError, ClientError) as exc:
-        raise S3UploadError("Could not store the S3 object.") from exc
-    return object_key
+    except (BotoCoreError, ClientError, ValueError) as exc:
+        raise S3PresignError("Could not prepare the S3 upload.") from exc
+
+    return PresignUploadResponse(
+        upload_url=upload["url"],
+        upload_fields=upload["fields"],
+        object_key=object_key,
+        file_url=run_image_cdn_url(object_key) or _object_url(object_key),
+        expires_in=UPLOAD_EXPIRES_SECONDS,
+    )
+
+
+def run_image_size(object_key: str) -> int | None:
+    """Size in bytes of a stored run image, or None if nothing is there."""
+
+    validated_key = validate_run_image_key(object_key)
+    try:
+        head = get_s3_client().head_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=validated_key,
+        )
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
+            return None
+        raise S3DownloadError("Could not read the S3 object.") from exc
+    except BotoCoreError as exc:
+        raise S3DownloadError("Could not read the S3 object.") from exc
+    return int(head.get("ContentLength") or 0)
 
 
 def delete_run_image(object_key: str) -> None:
@@ -438,6 +481,94 @@ def delete_run_image(object_key: str) -> None:
         get_s3_client().delete_object(Bucket=settings.S3_BUCKET_NAME, Key=validated_key)
     except (BotoCoreError, ClientError) as exc:
         raise S3UploadError("Could not delete the S3 object.") from exc
+
+
+def blog_image_prefix(user_id: int) -> str:
+    """Folder for the photos one writer uploads for their blog posts."""
+
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    return f"{root}/blog/{int(user_id)}/"
+
+
+def validate_blog_image_key(object_key: str) -> str:
+    normalized = object_key.replace("\\", "/").lstrip("/")
+    parts = PurePosixPath(normalized).parts
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    if (
+        not normalized.startswith(f"{root}/blog/")
+        or ".." in parts
+        or len(parts) != 4
+        or not parts[2].isdigit()
+    ):
+        raise ValueError("Invalid blog image key.")
+    return normalized
+
+
+def generate_blog_image_upload(user_id: int, content_type: str) -> PresignUploadResponse:
+    """Return an S3 POST policy for one blog photo, capped at 10 MB.
+
+    The browser uploads straight to S3, like story photos, so phone photos
+    never pass through the web app's size-limited /api proxy. ``file_url`` is
+    the raw S3 URL; the blog router swaps in the API's stable URL.
+    """
+
+    extension = min(CONTENT_TYPE_EXTENSIONS[content_type], key=len)
+    object_key = f"{blog_image_prefix(user_id)}{uuid4().hex}{extension}"
+    try:
+        upload = get_s3_client().generate_presigned_post(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Fields={
+                "Content-Type": content_type,
+                "Cache-Control": PROJECT_MEDIA_CACHE_CONTROL,
+            },
+            Conditions=[
+                {"Content-Type": content_type},
+                {"Cache-Control": PROJECT_MEDIA_CACHE_CONTROL},
+                ["content-length-range", 1, MAX_BLOG_IMAGE_BYTES],
+            ],
+            ExpiresIn=UPLOAD_EXPIRES_SECONDS,
+        )
+    except (BotoCoreError, ClientError, ValueError) as exc:
+        raise S3PresignError("Could not prepare the S3 upload.") from exc
+
+    return PresignUploadResponse(
+        upload_url=upload["url"],
+        upload_fields=upload["fields"],
+        object_key=object_key,
+        file_url=_object_url(object_key),
+        expires_in=UPLOAD_EXPIRES_SECONDS,
+    )
+
+
+def blog_image_key_from_url(url: str | None) -> str | None:
+    """Extract a validated blog-image key from one of our stable blog URLs."""
+
+    if not url:
+        return None
+    path = url.split("?", 1)[0].split("#", 1)[0]
+    if BLOG_IMAGE_MARKER not in path:
+        return None
+    try:
+        return validate_blog_image_key(unquote(path.split(BLOG_IMAGE_MARKER, 1)[1]))
+    except ValueError:
+        return None
+
+
+def generate_blog_image_download(object_key: str) -> str:
+    validated_key = validate_blog_image_key(object_key)
+    try:
+        return get_s3_client().generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": settings.S3_BUCKET_NAME,
+                "Key": validated_key,
+                "ResponseContentDisposition": "inline",
+            },
+            ExpiresIn=DOWNLOAD_EXPIRES_SECONDS,
+        )
+    except (BotoCoreError, ClientError, ValueError) as exc:
+        raise S3PresignError("Could not prepare the S3 download.") from exc
 
 
 def build_profile_image_key(data: ProfileImageUploadRequest) -> str:

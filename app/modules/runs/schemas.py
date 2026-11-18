@@ -15,6 +15,8 @@ from pydantic import (
     model_validator,
 )
 
+from app.modules.media.schemas import MAX_RUN_IMAGE_BYTES, ProjectImageContentType
+
 
 def validate_route(value: Any) -> dict[str, Any]:
     if isinstance(value, str):
@@ -650,10 +652,43 @@ class BriefHotspots(BaseModel):
     legend: list[str] = Field(default_factory=list, max_length=6)
     route: list[tuple[float, float, float]] = Field(default_factory=list, max_length=3000)
     shapes: list[BriefHotspotShape] = Field(default_factory=list, max_length=40)
-    items: list[BriefHotspotCard] = Field(default_factory=list, max_length=6)
+    items: list[BriefHotspotCard] = Field(default_factory=list, max_length=12)
     none: str | None = Field(default=None, max_length=600)
     # Shown under the cards when there are more hotspots than cards.
     more: str | None = Field(default=None, max_length=300)
+
+
+class BriefHeatTile(BaseModel):
+    label: str = Field(max_length=200)
+    value: str = Field(max_length=200)
+    note: str | None = Field(default=None, max_length=200)
+    # The heat level's colour (accent bar) and readable text colour.
+    colour: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    text_colour: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class BriefHeatBand(BaseModel):
+    label: str = Field(max_length=100)
+    minutes: float = Field(ge=0)
+    colour: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class BriefHeat(BaseModel):
+    """Heat stress (NWS Heat Index), only for runs with heat-logger data."""
+
+    section_title: str = Field(default="", max_length=200)
+    note: str = Field(default="", max_length=600)
+    tiles: list[BriefHeatTile] = Field(default_factory=list, max_length=4)
+    time_title: str = Field(default="", max_length=200)
+    time_note: str = Field(default="", max_length=300)
+    bands: list[BriefHeatBand] = Field(default_factory=list, max_length=6)
+    finding: str = Field(default="", max_length=800)
+    hotspots_title: str = Field(default="", max_length=200)
+    hotspots_intro: str = Field(default="", max_length=2000)
+    hotspots_none: str | None = Field(default=None, max_length=600)
+    hotspot_items: list[BriefHotspotCard] = Field(default_factory=list, max_length=12)
+    checks_title: str = Field(default="", max_length=200)
+    checks: list[str] = Field(default_factory=list, max_length=6)
 
 
 class BriefAnalysts(BaseModel):
@@ -679,6 +714,7 @@ class BriefReportExtras(BaseModel):
     sensor_caption: str | None = Field(default=None, max_length=600)
     hotspots: BriefHotspots | None = None
     heat_missing: str | None = Field(default=None, max_length=600)
+    heat: BriefHeat | None = None
     linked: BriefTextBlock | None = None
     analysts: BriefAnalysts | None = None
 
@@ -703,6 +739,25 @@ class StoryPhotoOut(BaseModel):
     caption: str | None
     image_url: str
     created_at: datetime.datetime
+
+
+class StoryPhotoPresign(BaseModel):
+    """Ask for a direct-to-S3 upload slot for one story photo."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    content_type: ProjectImageContentType
+    size_bytes: int = Field(ge=1, le=MAX_RUN_IMAGE_BYTES)
+
+
+class StoryPhotoCreate(BaseModel):
+    """Add a photo the browser has already uploaded to S3."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    slot: StorySlotName
+    caption: str | None = Field(default=None, max_length=STORY_CAPTION_MAX + 100)
+    object_key: str = Field(min_length=1, max_length=512)
 
 
 class StoryPhotoUpdate(BaseModel):
