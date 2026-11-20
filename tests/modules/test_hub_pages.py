@@ -245,3 +245,17 @@ def test_hub_image_upload_is_refused_for_another_hub(client):
         files={"file": ("a.jpg", b"x", "image/jpeg")},
     )
     assert response.status_code == 403
+
+
+def test_addis_migration_ships_the_same_valid_content_as_the_seed_file():
+    import importlib.util
+
+    path = Path(__file__).parents[2] / "alembic" / "versions" / "f7a8b9c0d1e2_seed_addis_ababa_hub_page.py"
+    spec = importlib.util.spec_from_file_location("seed_addis_migration", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    assert migration.down_revision == "e6f7a8b9c0d1"
+    assert migration.SLUG == pages.slugify("Addis Ababa")
+    assert migration.CONTENT == json.loads(ADDIS_JSON.read_text(encoding="utf-8"))
+    HubPageContent.model_validate(migration.CONTENT)

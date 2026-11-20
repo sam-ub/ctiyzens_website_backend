@@ -6,6 +6,7 @@ Run locally with: uvicorn main:app --reload
 (or `python main.py`, or `docker compose up`)
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -46,8 +47,12 @@ from app.modules.partners.router import router as partners_router
 from app.modules.places.router import router as places_router
 from app.modules.projects.router import router as projects_router
 from app.modules.runs.router import router as runs_router
+from app.modules.scoping import service as scoping_service
+from app.modules.scoping.router import router as scoping_router
 from app.modules.training.router import router as training_router
-from app.modules.training_reflections.router import router as training_reflections_router
+from app.modules.training_reflections.router import (
+    router as training_reflections_router,
+)
 from app.modules.users.router import router as users_router
 
 
@@ -61,7 +66,17 @@ async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 
+    # Load the Scoping view's open-sensor data for the main cities in the
+    # background, so the first visitor does not wait for OpenAQ and AirQo.
+    warm_task = None
+    if settings.ENVIRONMENT != "test" and settings.SCOPING_WARM_CITIES.strip():
+        warm_task = asyncio.create_task(
+            scoping_service.warm(settings.SCOPING_WARM_CITIES.split(","))
+        )
+
     yield
+    if warm_task is not None and not warm_task.done():
+        warm_task.cancel()
     await engine.dispose()
 
 
@@ -94,6 +109,7 @@ app.include_router(ai_assistant_router)
 app.include_router(training_router)
 app.include_router(training_reflections_router)
 app.include_router(blog_router)
+app.include_router(scoping_router)
 
 
 @app.get("/health", tags=["health"])
