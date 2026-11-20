@@ -74,6 +74,13 @@ class Settings(BaseSettings):
     # The distribution must only expose public prefixes (hero/, <FOLDER>/runs/).
     MEDIA_CDN_URL: str = ""
 
+    # Open air-quality networks for the data portal's Scoping view.
+    OPENAQ_API: str = ""
+    AIRQO_API: str = ""
+    # Cities to load in the background at start-up, so the first visitor
+    # does not wait (comma-separated hub keys, e.g. "lagos,addis-ababa").
+    SCOPING_WARM_CITIES: str = "lagos"
+
     # --- AI assistant ---
     LLM_API_KEY: str = ""
     PINECONE_API_KEY: str = ""
