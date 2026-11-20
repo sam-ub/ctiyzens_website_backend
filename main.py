@@ -25,9 +25,11 @@ from app.models import (  # noqa: F401
     blog,
     feedback,
     hub,
+    hub_page,
     project,
     run,
     training,
+    training_reflection,
     user,
 )
 from app.modules.ai_assistant.router import router as ai_assistant_router
@@ -45,6 +47,7 @@ from app.modules.places.router import router as places_router
 from app.modules.projects.router import router as projects_router
 from app.modules.runs.router import router as runs_router
 from app.modules.training.router import router as training_router
+from app.modules.training_reflections.router import router as training_reflections_router
 from app.modules.users.router import router as users_router
 
 
@@ -89,6 +92,7 @@ app.include_router(places_router)
 app.include_router(projects_router)
 app.include_router(ai_assistant_router)
 app.include_router(training_router)
+app.include_router(training_reflections_router)
 app.include_router(blog_router)
 
 

@@ -10,6 +10,7 @@ from app.models.blog import BlogCategory, BlogPost, BlogStatus
 from app.models.feedback import Feedback
 from app.models.heat import HeatReading
 from app.models.hub import Hub
+from app.models.hub_page import HubPage
 from app.models.notification import Notification
 from app.models.place import Place, PlaceSource
 from app.models.project import (
@@ -25,6 +26,7 @@ from app.models.run import Run, RunBooking, RunInvitation, RunSensorAssignment
 from app.models.spotteron import SpotteronApi
 from app.models.story import RunStoryPhoto, StorySlot
 from app.models.training import TrainingProgress
+from app.models.training_reflection import TrainingReflection
 from app.models.user import Role, User
 
 __all__ = [
@@ -40,6 +42,7 @@ __all__ = [
     "Feedback",
     "HeatReading",
     "Hub",
+    "HubPage",
     "Notification",
     "Partner",
     "Place",
@@ -59,5 +62,6 @@ __all__ = [
     "SpotteronApi",
     "StorySlot",
     "TrainingProgress",
+    "TrainingReflection",
     "User",
 ]
