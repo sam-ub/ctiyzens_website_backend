@@ -19,10 +19,12 @@ from starlette.responses import RedirectResponse
 
 from app.core.deps import CurrentUser, require_role
 from app.models.user import Role, User
+from app.modules.hubs import pages as hub_pages
 from app.modules.media import s3
 from app.modules.media.schemas import (
     MAX_DEVICE_REPORT_IMAGE_BYTES,
     MAX_FEEDBACK_IMAGE_BYTES,
+    MAX_HUB_IMAGE_BYTES,
     MAX_PARTNER_LOGO_BYTES,
     MAX_PROFILE_IMAGE_BYTES,
     MAX_PROJECT_IMAGE_BYTES,
@@ -182,6 +184,53 @@ async def upload_partner_logo(
         ) from exc
     except s3.S3UploadError as exc:
         logger.exception("Could not store partner logo in S3")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Media upload service is unavailable.",
+        ) from exc
+
+
+@router.post("/hub-images", response_model=ProjectImageUploadResponse)
+async def upload_hub_image(
+    current_user: CurrentUser,
+    file: Annotated[UploadFile, File()],
+    hub_id: Annotated[int, Form(gt=0)],
+    kind: Annotated[str, Form(pattern="^(photo|logo)$")] = "photo",
+):
+    """Store a photo or partner logo for a hub's public page.
+
+    Only people who can edit that hub's page may upload to it.
+    """
+
+    if not hub_pages.can_edit(current_user, hub_id):
+        await file.close()
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Only this hub's coordinators can add images to its page.",
+        )
+    content = await file.read(MAX_HUB_IMAGE_BYTES + 1)
+    await file.close()
+    try:
+        return await run_in_threadpool(
+            s3.store_hub_image,
+            hub_id,
+            file.filename or "image",
+            content,
+            logo=kind == "logo",
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Choose a JPG, PNG, WebP or AVIF image up to 10 MB.",
+        ) from exc
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Media uploads are not configured.",
+        ) from exc
+    except s3.S3UploadError as exc:
+        logger.exception("Could not store hub image in S3")
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY,
             "Media upload service is unavailable.",

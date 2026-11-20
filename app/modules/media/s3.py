@@ -19,6 +19,7 @@ from app.modules.media.schemas import (
     MAX_BLOG_IMAGE_BYTES,
     MAX_DEVICE_REPORT_IMAGE_BYTES,
     MAX_FEEDBACK_IMAGE_BYTES,
+    MAX_HUB_IMAGE_BYTES,
     MAX_PARTNER_LOGO_BYTES,
     MAX_PROFILE_IMAGE_BYTES,
     MAX_PROJECT_IMAGE_BYTES,
@@ -755,6 +756,36 @@ def public_partner_media_url(url: str | None) -> str | None:
     if key is None or not cdn:
         return url
     return f"{cdn}/{quote(key, safe='/')}"
+
+
+def store_hub_image(hub_id: int, file_name: str, content: bytes, *, logo: bool) -> ProjectImageUploadResponse:
+    """Resize one hub-page image (photo or partner logo) and store it under
+    ``<root>/hubs/<hub_id>/``. Photos become JPEGs up to 1600px; logos keep
+    their transparency as PNGs up to 800px."""
+
+    if not content or len(content) > MAX_HUB_IMAGE_BYTES:
+        raise ValueError("Image must be between 1 byte and 10 MB.")
+    if logo:
+        body, extension, content_type = resize_partner_logo(content), "png", "image/png"
+    else:
+        body, extension, content_type = resize_project_image(content), "jpg", "image/jpeg"
+    stem = _slug(PurePosixPath(file_name).stem, "image")
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    object_key = f"{root}/hubs/{int(hub_id)}/{uuid4().hex}-{stem}.{extension}"
+    try:
+        get_s3_client().put_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Body=body,
+            ContentType=content_type,
+            CacheControl=PROJECT_MEDIA_CACHE_CONTROL,
+        )
+    except (BotoCoreError, ClientError) as exc:
+        raise S3UploadError("Could not store the S3 object.") from exc
+
+    cdn = _cdn_base()
+    url = f"{cdn}/{quote(object_key, safe='/')}" if cdn else _object_url(object_key)
+    return ProjectImageUploadResponse(object_key=object_key, file_url=url)
 
 
 def run_image_key_from_url(url: str | None) -> str | None:

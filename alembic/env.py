@@ -49,10 +49,12 @@ from app.models import (  # noqa: F401
     aircast,
     feedback,
     hub,
+    hub_page,
     project,
     run,
     spotteron,
     training,
+    training_reflection,
     user,
 )
 
