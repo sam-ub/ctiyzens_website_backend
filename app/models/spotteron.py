@@ -9,6 +9,11 @@ user_profiles.id — do not FK them to users.
 
 `run_id` is a nullable FK to runs._id, filled by matching spotted_at::date
 + city to runs.date + city. Unmatched rows stay NULL.
+
+Location stays in the plain latitude / longitude columns. A GiST index
+built from them (ix_spotteron_api_point) makes spatial queries fast without
+changing what the mobile app writes; use observation_point() so a query
+matches the indexed expression.
 """
 from __future__ import annotations
 
@@ -16,7 +21,19 @@ import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, PrimaryKeyConstraint, String, Text
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    PrimaryKeyConstraint,
+    String,
+    Text,
+    func,
+    literal_column,
+    text,
+)
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -28,7 +45,17 @@ if TYPE_CHECKING:
 
 class SpotteronApi(Base):
     __tablename__ = "spotteron_api"
-    __table_args__ = (PrimaryKeyConstraint("root_id", name="spotteron_api_pkey"),)
+    __table_args__ = (
+        PrimaryKeyConstraint("root_id", name="spotteron_api_pkey"),
+        # Built from the existing lat/lon, so whatever writes this table is
+        # unchanged. A query only uses it when it repeats this exact
+        # expression: go through observation_point().
+        Index(
+            "ix_spotteron_api_point",
+            text("ST_SetSRID(ST_MakePoint(longitude, latitude), 4326)"),
+            postgresql_using="gist",
+        ),
+    )
 
     root_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     topic_id: Mapped[Optional[int]] = mapped_column(Integer)
@@ -151,4 +178,14 @@ class SpotteronApi(Base):
     run: Mapped[Optional[Run]] = relationship(
         back_populates="spotteron_observations",
         foreign_keys=[run_id],
+    )
+
+
+def observation_point():
+    """An observation's position, written exactly as ix_spotteron_api_point
+    is built (SRID inline, not a bound parameter), so spatial queries use it.
+    NULL when latitude or longitude is missing."""
+    return func.ST_SetSRID(
+        func.ST_MakePoint(SpotteronApi.longitude, SpotteronApi.latitude),
+        literal_column("4326"),
     )
