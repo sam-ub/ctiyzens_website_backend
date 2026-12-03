@@ -25,6 +25,9 @@ dependencies = [
     "pillow>=10.4",          # resize project stage photos before they are stored
     "python-multipart>=0.0.9",
     "jinja2>=3.1",
+    "numpy>=1.26",          # Detty December grids
+    "shapely>=2.0",         # Detty December areas
+    "pyproj>=3.6",          # Detty December: lat/lon <-> grid coordinates
 ]
 
 [project.optional-dependencies]
