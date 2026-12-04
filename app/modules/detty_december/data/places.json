@@ -1,0 +1,268 @@
+[
+ {
+  "id": "aba-onigbagbo",
+  "name": "Aba-Onigbagbo",
+  "kind": "village",
+  "lat": 6.50011,
+  "lon": 4.091013
+ },
+ {
+  "id": "abule-egba",
+  "name": "Abule Egba",
+  "kind": "village",
+  "lat": 6.647894,
+  "lon": 3.304622
+ },
+ {
+  "id": "agaja",
+  "name": "Agaja",
+  "kind": "village",
+  "lat": 6.4,
+  "lon": 3.15
+ },
+ {
+  "id": "agbede",
+  "name": "Agbede",
+  "kind": "village",
+  "lat": 6.667422,
+  "lon": 3.489338
+ },
+ {
+  "id": "agege",
+  "name": "Agege",
+  "kind": "town",
+  "lat": 6.622916,
+  "lon": 3.320339
+ },
+ {
+  "id": "ajah",
+  "name": "Ajah",
+  "kind": "village",
+  "lat": 6.469472,
+  "lon": 3.562386
+ },
+ {
+  "id": "alimosho",
+  "name": "Alimosho",
+  "kind": "suburb",
+  "lat": 6.611337,
+  "lon": 3.295263
+ },
+ {
+  "id": "badagry",
+  "name": "Badagry",
+  "kind": "town",
+  "lat": 6.416734,
+  "lon": 2.884613
+ },
+ {
+  "id": "ebute-metta",
+  "name": "Ebute-Metta",
+  "kind": "village",
+  "lat": 6.486255,
+  "lon": 3.385612
+ },
+ {
+  "id": "epe",
+  "name": "Epe",
+  "kind": "town",
+  "lat": 6.585822,
+  "lon": 3.975345
+ },
+ {
+  "id": "festac-town",
+  "name": "Festac Town",
+  "kind": "village",
+  "lat": 6.468273,
+  "lon": 3.283937
+ },
+ {
+  "id": "gberigbe",
+  "name": "Gberigbe",
+  "kind": "village",
+  "lat": 6.601219,
+  "lon": 3.621797
+ },
+ {
+  "id": "ibeju",
+  "name": "Ibeju",
+  "kind": "village",
+  "lat": 6.48701,
+  "lon": 3.892813
+ },
+ {
+  "id": "ibeshe",
+  "name": "Ibeshe",
+  "kind": "village",
+  "lat": 6.553391,
+  "lon": 3.473692
+ },
+ {
+  "id": "idimu",
+  "name": "Idimu",
+  "kind": "village",
+  "lat": 6.572244,
+  "lon": 3.257042
+ },
+ {
+  "id": "igando",
+  "name": "Igando",
+  "kind": "village",
+  "lat": 6.440831,
+  "lon": 3.8195
+ },
+ {
+  "id": "igando",
+  "name": "Igando",
+  "kind": "village",
+  "lat": 6.44026,
+  "lon": 3.126237
+ },
+ {
+  "id": "igbogbo",
+  "name": "Igbogbo",
+  "kind": "village",
+  "lat": 6.591307,
+  "lon": 3.517127
+ },
+ {
+  "id": "ijanikin",
+  "name": "Ijanikin",
+  "kind": "village",
+  "lat": 6.496658,
+  "lon": 3.120799
+ },
+ {
+  "id": "ijede",
+  "name": "Ijede",
+  "kind": "village",
+  "lat": 6.565579,
+  "lon": 3.591864
+ },
+ {
+  "id": "ijegun",
+  "name": "Ijegun",
+  "kind": "village",
+  "lat": 6.516155,
+  "lon": 3.254866
+ },
+ {
+  "id": "ikeja",
+  "name": "Ikeja",
+  "kind": "city",
+  "lat": 6.596061,
+  "lon": 3.340787
+ },
+ {
+  "id": "ikorodu",
+  "name": "Ikorodu",
+  "kind": "city",
+  "lat": 6.619123,
+  "lon": 3.504127
+ },
+ {
+  "id": "ikosi",
+  "name": "Ikosi",
+  "kind": "village",
+  "lat": 6.613197,
+  "lon": 3.706183
+ },
+ {
+  "id": "ikotun",
+  "name": "Ikotun",
+  "kind": "village",
+  "lat": 6.451609,
+  "lon": 3.088447
+ },
+ {
+  "id": "ikoyi",
+  "name": "Ikoyi",
+  "kind": "suburb",
+  "lat": 6.452343,
+  "lon": 3.428052
+ },
+ {
+  "id": "ilashe",
+  "name": "Ilashe",
+  "kind": "village",
+  "lat": 6.406476,
+  "lon": 3.278869
+ },
+ {
+  "id": "ipota",
+  "name": "Ipota",
+  "kind": "village",
+  "lat": 6.483124,
+  "lon": 2.968614
+ },
+ {
+  "id": "ito-omu",
+  "name": "Ito-Omu",
+  "kind": "village",
+  "lat": 6.501153,
+  "lon": 3.631067
+ },
+ {
+  "id": "itoikin",
+  "name": "Itoikin",
+  "kind": "village",
+  "lat": 6.656323,
+  "lon": 3.794873
+ },
+ {
+  "id": "iworo",
+  "name": "Iworo",
+  "kind": "village",
+  "lat": 6.41442,
+  "lon": 3.017915
+ },
+ {
+  "id": "magodo",
+  "name": "Magodo",
+  "kind": "suburb",
+  "lat": 6.618081,
+  "lon": 3.377782
+ },
+ {
+  "id": "ogudu",
+  "name": "Ogudu",
+  "kind": "suburb",
+  "lat": 6.575001,
+  "lon": 3.390527
+ },
+ {
+  "id": "ojo",
+  "name": "Ojo",
+  "kind": "village",
+  "lat": 6.464334,
+  "lon": 3.190241
+ },
+ {
+  "id": "satellite-town",
+  "name": "Satellite Town",
+  "kind": "town",
+  "lat": 6.449741,
+  "lon": 3.255841
+ },
+ {
+  "id": "somolu",
+  "name": "Somolu",
+  "kind": "suburb",
+  "lat": 6.539223,
+  "lon": 3.378958
+ },
+ {
+  "id": "surulere",
+  "name": "Surulere",
+  "kind": "suburb",
+  "lat": 6.502458,
+  "lon": 3.359028
+ },
+ {
+  "id": "victoria-island",
+  "name": "Victoria Island",
+  "kind": "island",
+  "lat": 6.429601,
+  "lon": 3.417265
+ }
+]

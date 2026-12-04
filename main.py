@@ -38,6 +38,7 @@ from app.modules.aircast_sessions.router import router as aircast_sessions_route
 from app.modules.auth import router as auth_router
 from app.modules.blog.router import router as blog_router
 from app.modules.comms.router import router as comms_router
+from app.modules.detty_december import router as detty_december
 from app.modules.devices.router import router as devices_router
 from app.modules.feedback.router import router as feedback_router
 from app.modules.hubs.router import router as hubs_router
@@ -74,7 +75,14 @@ async def lifespan(app: FastAPI):
             scoping_service.warm(settings.SCOPING_WARM_CITIES.split(","))
         )
 
+    # Detty December's grids and LGA figures, so the first visitor's report is quick.
+    detty_task = None
+    if settings.ENVIRONMENT != "test":
+        detty_task = asyncio.create_task(detty_december.warm())
+
     yield
+    if detty_task is not None and not detty_task.done():
+        detty_task.cancel()
     if warm_task is not None and not warm_task.done():
         warm_task.cancel()
     await engine.dispose()
@@ -110,6 +118,7 @@ app.include_router(training_router)
 app.include_router(training_reflections_router)
 app.include_router(blog_router)
 app.include_router(scoping_router)
+app.include_router(detty_december.router)
 
 
 @app.get("/health", tags=["health"])
