@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import statistics
 from dataclasses import dataclass, field
 from functools import cached_property, lru_cache
@@ -102,13 +103,16 @@ class Grid:
         out = []
         for index in range(len(self.years)):
             band = self.data[index]
-            values = self.celsius(band[self.valid(band)])
+            raw = band[self.valid(band)]
+            values = self.celsius(raw)
             out.append(
                 {
                     "mean": float(values.mean()),
                     "min": float(values.min()),
                     "max": float(values.max()),
-                    "sorted": np.sort(values),
+                    # Kept in the stored units (int16 for LST): the same order
+                    # as °C at a quarter of the memory of float64.
+                    "sorted": np.sort(raw),
                 }
             )
         return out
@@ -116,7 +120,10 @@ class Grid:
     def share_below(self, year_index: int, value: float) -> float:
         """Share (0-1) of the layer's cells with a lower value than `value`."""
         ordered = self.lagos[year_index]["sorted"]
-        return float(np.searchsorted(ordered, value, side="left") / len(ordered))
+        stored = value * self.scale
+        # Whole stored numbers below `stored` are exactly those below its ceiling.
+        key = math.ceil(stored) if np.issubdtype(ordered.dtype, np.integer) else ordered.dtype.type(stored)
+        return float(np.searchsorted(ordered, key, side="left") / len(ordered))
 
 
 @dataclass(frozen=True)
