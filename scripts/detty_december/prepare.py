@@ -17,7 +17,10 @@ Drive folder) and the geoBoundaries Nigeria ADM2 file, and writes:
 
   frontend public/detty-december/   (pass --frontend)
     lst-<year>.webp, air-<year>.webp   colour images for the map, reprojected to
-                                       Web Mercator for display only
+                                       Web Mercator for display only, on one
+                                       colour scale shared by every year
+    lst-<year>-own.webp, ...           the same, stretched over each year's own
+                                       min-max as in the data team's GIS maps
     layers.json                        image bounds and colour scales
 
 It is not part of the build or deploy: run it once, check the verification
@@ -80,10 +83,13 @@ LAGOS_LGAS = {
     "Surulere": "Surulere",
 }
 
-# Colour ramp shared with the frontend (src/lib/heat-scale.ts TEMPERATURE_STOPS).
-STOPS = np.array(
-    [[255, 240, 170], [253, 190, 100], [243, 114, 46], [198, 45, 30], [110, 20, 40]], dtype=float
-)
+# The data team's GIS colour ramp (blue - cream - red, blended in RGB), as read
+# from the legends of their LST and average-temperature maps. The website reads
+# it back from layers.json.
+STOPS = np.array([[69, 117, 181], [255, 255, 191], [214, 47, 39]], dtype=float)
+# One scale for every year, so a colour means the same temperature throughout
+# the animation. Values outside it take the end colours (LST 2020 has a patch
+# near Epe down to 14 °C; LST 2000 peaks at 44.7 °C).
 LST_RANGE = (26.0, 44.0)
 AIR_RANGE = (26.0, 27.2)
 
@@ -137,10 +143,20 @@ def ramp(values: np.ndarray, lo: float, hi: float) -> np.ndarray:
 
 
 def to_mercator_image(
-    band: np.ndarray, transform, crs: str, lo: float, hi: float, path: Path, *, upsample: int = 1
+    band: np.ndarray,
+    transform,
+    crs: str,
+    ranges: dict[str, tuple[float, float]],
+    paths: dict[str, Path],
+    *,
+    upsample: int = 1,
+    smooth: bool = False,
 ) -> list[list[float]]:
-    """Colour image for the web map. Nearest-neighbour, so every displayed
-    pixel is one original cell's value; numbers never come from this image."""
+    """Colour images for the web map, one per colour scale in `ranges`.
+    Nearest-neighbour keeps every displayed pixel one original cell's value;
+    `smooth` blends neighbouring cells instead (bilinear), as the data team's
+    GIS display does for the coarse air-temperature grid. Either way, numbers
+    never come from these images."""
     height, width = band.shape
     dst_t, dst_w, dst_h = calculate_default_transform(
         crs, "EPSG:3857", width, height, *rasterio.transform.array_bounds(height, width, transform)
@@ -156,13 +172,14 @@ def to_mercator_image(
         src_crs=crs,
         dst_transform=dst_t,
         dst_crs="EPSG:3857",
-        resampling=Resampling.nearest,
+        resampling=Resampling.bilinear if smooth else Resampling.nearest,
         src_nodata=np.nan,
         dst_nodata=np.nan,
     )
-    rgb = ramp(out, lo, hi)
     alpha = np.where(np.isfinite(out), 255, 0)
-    Image.fromarray(np.dstack([rgb, alpha]).astype("uint8"), "RGBA").save(path, quality=90, method=6)
+    for key, (lo, hi) in ranges.items():
+        rgb = ramp(out, lo, hi)
+        Image.fromarray(np.dstack([rgb, alpha]).astype("uint8"), "RGBA").save(paths[key], quality=90, method=6)
     west, south, east, north = transform_bounds(
         "EPSG:3857", "EPSG:4326", *rasterio.transform.array_bounds(dst_h, dst_w, dst_t)
     )
@@ -381,19 +398,25 @@ def main() -> None:
 
     if args.frontend:
         args.frontend.mkdir(parents=True, exist_ok=True)
-        layers = {"years": list(YEARS), "lst": {}, "air": {}}
-        for year, band in zip(YEARS, lst_bands):
-            values = np.where(band == NODATA_I16, np.nan, band / SCALE)
-            layers["lst"]["bounds"] = to_mercator_image(
-                values, lst_transform, lst_crs, *LST_RANGE, args.frontend / f"lst-{year}.webp"
-            )
-        for year, band in zip(YEARS, air_bands):
-            layers["air"]["bounds"] = to_mercator_image(
-                band.astype(np.float64), air_transform, "EPSG:4326", *AIR_RANGE,
-                args.frontend / f"air-{year}.webp", upsample=5,
-            )
-        layers["lst"]["range"] = list(LST_RANGE)
-        layers["air"]["range"] = list(AIR_RANGE)
+        # Two colour scales: one shared by every year (lst-2025.webp), and each
+        # year stretched over its own min-max as in the GIS maps (lst-2025-own.webp).
+        layers = {"years": list(YEARS), "lst": {"year_ranges": []}, "air": {"year_ranges": []}}
+        grids = [
+            ("lst", LST_RANGE, [np.where(b == NODATA_I16, np.nan, b / SCALE) for b in lst_bands], lst_transform, lst_crs, {}),
+            ("air", AIR_RANGE, [b.astype(np.float64) for b in air_bands], air_transform, "EPSG:4326",
+             {"upsample": 5, "smooth": True}),
+        ]
+        for key, shared, bands, transform, crs, options in grids:
+            for year, values in zip(YEARS, bands):
+                own = (round(float(np.nanmin(values)), 2), round(float(np.nanmax(values)), 2))
+                layers[key]["year_ranges"].append(list(own))
+                layers[key]["bounds"] = to_mercator_image(
+                    values, transform, crs,
+                    {"shared": shared, "own": own},
+                    {"shared": args.frontend / f"{key}-{year}.webp", "own": args.frontend / f"{key}-{year}-own.webp"},
+                    **options,
+                )
+            layers[key]["range"] = list(shared)
         layers["stops"] = STOPS.astype(int).tolist()
         layers["generated"] = datetime.date.today().isoformat()
         (args.frontend / "layers.json").write_text(json.dumps(layers, indent=1))
