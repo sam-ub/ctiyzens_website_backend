@@ -8,6 +8,7 @@ No sign-in. Data is a fixed snapshot bundled with the app (see dataset.py).
 - GET  /detty-december/observations      Cityzens app observations in Lagos
 - GET  /detty-december/search?q=         LGAs, places, sites, then OpenStreetMap
 - GET  /detty-december/sites/{id}        one site's daily and monthly series
+- GET  /detty-december/point?lat=&lon=   both temperatures under one point (map hover)
 - POST /detty-december/report            figures for an area
 - POST /detty-december/report/insight    the AI explanation of those figures
 - POST /detty-december/chat              questions about this data only
@@ -43,6 +44,7 @@ from app.modules.detty_december.schemas import (
     LgaOut,
     OverviewOut,
     PlaceOut,
+    PointOut,
     ReportOut,
     SearchResultOut,
     SiteSeriesOut,
@@ -148,6 +150,26 @@ async def site_series(site_id: str):
         unusual=site.unusual,
         daily=list(site.daily),
         monthly=report.months(site),
+    )
+
+
+@router.get("/point", response_model=PointOut)
+async def point(lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, le=180)):
+    """What the map shows under the pointer: the cell values, every year."""
+    data = await _data()
+    lga = data.lga_at(lon, lat)
+
+    def rounded(values: list[float | None]) -> list[float | None]:
+        return [round(v, 2) if v is not None else None for v in values]
+
+    return PointOut(
+        lat=lat,
+        lon=lon,
+        lga_id=lga.id if lga else None,
+        lga_name=lga.name if lga else None,
+        years=list(YEARS),
+        lst=rounded(data.lst.values_at(lon, lat)),
+        air=rounded(data.air.values_at(lon, lat)),
     )
 
 

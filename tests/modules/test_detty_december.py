@@ -370,3 +370,21 @@ def test_http_overview_report_and_errors(client):
     assert outside.status_code == 400
     assert client.get("/detty-december/sites/omole-estate").json()["daily"]
     assert client.get("/detty-december/lgas").json()["features"]
+
+
+def test_point_reads_the_one_cell_under_it_every_year(client):
+    data = get_dataset()
+    lon, lat = 3.3488, 6.6018  # Ikeja
+    x, y = data.lst.to_grid.transform(lon, lat)
+    row, col = data.lst.cell_of(x, y)
+    expected = [round(float(v) / data.lst.scale, 2) for v in data.lst.data[:, row, col]]
+
+    body = client.get("/detty-december/point", params={"lat": lat, "lon": lon}).json()
+    assert body["lga_id"] == "ikeja" and body["years"] == list(YEARS)
+    assert body["lst"] == expected
+    assert all(v is not None and 24 < v < 30 for v in body["air"])
+
+    outside = client.get("/detty-december/point", params={"lat": 9.0, "lon": 7.0}).json()
+    assert outside["lga_id"] is None
+    assert outside["lst"] == [None] * 6 and outside["air"] == [None] * 6
+    assert client.get("/detty-december/point", params={"lat": 200, "lon": 3}).status_code == 422

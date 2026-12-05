@@ -117,6 +117,18 @@ class Grid:
             )
         return out
 
+    def values_at(self, lon: float, lat: float) -> list[float | None]:
+        """Per year, the °C of the one cell under a WGS84 point (None off the
+        grid or where the cell has no value). Nothing is interpolated."""
+        x, y = self.to_grid.transform(lon, lat)
+        row, col = self.cell_of(x, y)
+        rows, cols = self.shape
+        if not (0 <= row < rows and 0 <= col < cols):
+            return [None] * len(self.years)
+        cell = self.data[:, row, col]
+        valid = self.valid(cell)
+        return [float(self.celsius(v)) if ok else None for v, ok in zip(cell, valid, strict=True)]
+
     def share_below(self, year_index: int, value: float) -> float:
         """Share (0-1) of the layer's cells with a lower value than `value`."""
         ordered = self.lagos[year_index]["sorted"]
@@ -297,6 +309,13 @@ class Dataset:
                 cells = cells_inside(self.grid(layer), lga.geometry)
                 out[lga.id][layer] = area_stats(self.grid(layer), cells) if cells else []
         return out
+
+    def lga_at(self, lon: float, lat: float) -> Lga | None:
+        """The LGA a WGS84 point falls in, if any."""
+        for lga in self.lgas.values():
+            if shapely.contains_xy(lga.geometry, lon, lat):
+                return lga
+        return None
 
     def lga_rank(self, layer: str, year_index: int, mean: float) -> tuple[int, int]:
         """(rank, out of): 1 is the hottest LGA by mean in that year."""

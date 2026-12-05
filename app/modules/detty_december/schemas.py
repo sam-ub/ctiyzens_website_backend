@@ -240,6 +240,17 @@ class SearchResultOut(BaseModel):
     geometry: dict[str, Any] | None = None
 
 
+class PointOut(BaseModel):
+    lat: float
+    lon: float
+    lga_id: str | None
+    lga_name: str | None
+    years: list[int]
+    #: °C per year of the one cell under the point; None where there is no value.
+    lst: list[float | None]
+    air: list[float | None]
+
+
 class SiteSeriesOut(BaseModel):
     id: str
     name: str
