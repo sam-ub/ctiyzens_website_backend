@@ -12,6 +12,8 @@ MAX_DEVICE_REPORT_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_FEEDBACK_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_BLOG_IMAGE_BYTES = 10 * 1024 * 1024
+#: Reports and other PDFs attached to blog posts (the largest migrated report is ~24 MB).
+MAX_BLOG_FILE_BYTES = 30 * 1024 * 1024
 MAX_HUB_IMAGE_BYTES = 10 * 1024 * 1024
 
 ProjectImageContentType = Literal[
