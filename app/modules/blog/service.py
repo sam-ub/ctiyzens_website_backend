@@ -33,6 +33,7 @@ from app.modules.blog import repository
 from app.modules.blog.schemas import (
     SUMMARY_MAX,
     BlogAuthorOut,
+    BlogFilePresign,
     BlogHubOut,
     BlogImagePresign,
     BlogPostCardOut,
@@ -509,6 +510,25 @@ async def presign_image(user: User, data: BlogImagePresign, url_for: ImageUrlFor
         logger.exception("Could not generate S3 blog-image upload policy")
         raise ServiceUnavailableError("Media upload service is unavailable.") from exc
     return upload.model_copy(update={"file_url": url_for("get_blog_image", upload.object_key)})
+
+
+async def presign_file(user: User, data: BlogFilePresign, url_for: ImageUrlFor) -> PresignUploadResponse:
+    """A one-off S3 POST policy for a PDF (a report, terms of reference...).
+
+    ``file_url`` in the response is the API's stable ``/blog/files/<key>``
+    URL. In a post's body, link to it through the web app's proxy:
+    ``[Read the report](/api/blog/files/<key>)``.
+    """
+
+    try:
+        upload = await run_in_threadpool(s3.generate_blog_file_upload, user.id, data.file_name)
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise ServiceUnavailableError("Media uploads are not configured.") from exc
+    except s3.S3PresignError as exc:
+        logger.exception("Could not generate S3 blog-file upload policy")
+        raise ServiceUnavailableError("Media upload service is unavailable.") from exc
+    return upload.model_copy(update={"file_url": url_for("get_blog_file", upload.object_key)})
 
 
 # ---------------------------------------------------------------- workflow

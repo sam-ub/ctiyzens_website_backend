@@ -16,6 +16,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from app.core.config import settings
 from app.modules.media.schemas import (
+    MAX_BLOG_FILE_BYTES,
     MAX_BLOG_IMAGE_BYTES,
     MAX_DEVICE_REPORT_IMAGE_BYTES,
     MAX_FEEDBACK_IMAGE_BYTES,
@@ -47,6 +48,8 @@ PROJECT_MEDIA_CACHE_CONTROL = "public, max-age=31536000, immutable"
 RUN_IMAGE_MARKER = "/media/run-images/"
 #: Path segment of the API's stable blog-image URL (``/blog/images/<key>``).
 BLOG_IMAGE_MARKER = "/blog/images/"
+#: Path segment of the API's stable blog-file URL (``/blog/files/<key>``).
+BLOG_FILE_MARKER = "/blog/files/"
 
 CONTENT_TYPE_EXTENSIONS: dict[str, set[str]] = {
     "image/jpeg": {".jpg", ".jpeg"},
@@ -565,6 +568,101 @@ def generate_blog_image_download(object_key: str) -> str:
                 "Bucket": settings.S3_BUCKET_NAME,
                 "Key": validated_key,
                 "ResponseContentDisposition": "inline",
+            },
+            ExpiresIn=DOWNLOAD_EXPIRES_SECONDS,
+        )
+    except (BotoCoreError, ClientError, ValueError) as exc:
+        raise S3PresignError("Could not prepare the S3 download.") from exc
+
+
+def blog_file_prefix(user_id: int) -> str:
+    """Folder for the PDFs one writer attaches to their blog posts.
+
+    Kept apart from ``blog/`` so a file key can never pass as a photo key
+    (and the other way round).
+    """
+
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    return f"{root}/blog-files/{int(user_id)}/"
+
+
+def build_blog_file_key(user_id: int, file_name: str) -> str:
+    """``<root>/blog-files/<user>/<random>-<readable-name>.pdf``.
+
+    The random part keeps keys unguessable and collision-free; the readable
+    part is only there so the download has a sensible name.
+    """
+
+    basename = PurePosixPath(file_name.replace("\\", "/")).name
+    stem = basename[:-4] if basename.casefold().endswith(".pdf") else basename
+    return f"{blog_file_prefix(user_id)}{uuid4().hex[:16]}-{_slug(stem, 'document')}.pdf"
+
+
+def validate_blog_file_key(object_key: str) -> str:
+    normalized = object_key.replace("\\", "/").lstrip("/")
+    parts = PurePosixPath(normalized).parts
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    if (
+        not normalized.startswith(f"{root}/blog-files/")
+        or ".." in parts
+        or len(parts) != 4
+        or not parts[2].isdigit()
+        or not re.fullmatch(r"[0-9a-f]{16}-[a-z0-9-]{1,80}\.pdf", parts[3])
+    ):
+        raise ValueError("Invalid blog file key.")
+    return normalized
+
+
+def generate_blog_file_upload(user_id: int, file_name: str) -> PresignUploadResponse:
+    """Return an S3 POST policy for one PDF, capped at MAX_BLOG_FILE_BYTES.
+
+    Like blog photos, the browser (or the import script) uploads straight to
+    S3. The policy pins Content-Type, so S3 always serves the object as a PDF.
+    ``file_url`` is the raw S3 URL; the blog router swaps in the API's stable URL.
+    """
+
+    object_key = build_blog_file_key(user_id, file_name)
+    try:
+        upload = get_s3_client().generate_presigned_post(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Fields={
+                "Content-Type": "application/pdf",
+                "Cache-Control": PROJECT_MEDIA_CACHE_CONTROL,
+            },
+            Conditions=[
+                {"Content-Type": "application/pdf"},
+                {"Cache-Control": PROJECT_MEDIA_CACHE_CONTROL},
+                ["content-length-range", 1, MAX_BLOG_FILE_BYTES],
+            ],
+            ExpiresIn=UPLOAD_EXPIRES_SECONDS,
+        )
+    except (BotoCoreError, ClientError, ValueError) as exc:
+        raise S3PresignError("Could not prepare the S3 upload.") from exc
+
+    return PresignUploadResponse(
+        upload_url=upload["url"],
+        upload_fields=upload["fields"],
+        object_key=object_key,
+        file_url=_object_url(object_key),
+        expires_in=UPLOAD_EXPIRES_SECONDS,
+    )
+
+
+def generate_blog_file_download(object_key: str) -> str:
+    """A short-lived signed link that opens the PDF in the browser."""
+
+    validated_key = validate_blog_file_key(object_key)
+    # Drop the random prefix so the saved file is called e.g. "lagos-workshop-report.pdf".
+    download_name = PurePosixPath(validated_key).name.split("-", 1)[1]
+    try:
+        return get_s3_client().generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": settings.S3_BUCKET_NAME,
+                "Key": validated_key,
+                "ResponseContentDisposition": f'inline; filename="{download_name}"',
+                "ResponseContentType": "application/pdf",
             },
             ExpiresIn=DOWNLOAD_EXPIRES_SECONDS,
         )

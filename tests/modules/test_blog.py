@@ -10,7 +10,7 @@ from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedEr
 from app.db.session import get_db
 from app.models.user import Role
 from app.modules.blog import service
-from app.modules.blog.schemas import BlogImagePresign, BlogPostWrite, BlogSubmit
+from app.modules.blog.schemas import BlogFilePresign, BlogImagePresign, BlogPostWrite, BlogSubmit
 
 NOW = datetime.datetime(2026, 11, 14, 10, tzinfo=datetime.UTC)
 LONG_BODY = " ".join(["word"] * 210)
@@ -18,7 +18,7 @@ API = "https://api.example.org"
 
 
 def url_for(name: str, key: str) -> str:
-    path = {"get_blog_image": "blog/images", "get_run_image": "media/run-images"}[name]
+    path = {"get_blog_image": "blog/images", "get_blog_file": "blog/files", "get_run_image": "media/run-images"}[name]
     return f"{API}/{path}/{key}"
 
 
@@ -594,3 +594,108 @@ def test_routes_resolve_to_the_right_handlers(client, monkeypatch):
     assert image.status_code == 307 and image.headers["location"] == "https://signed/staging/blog/11/k.jpg"
     assert seen == [("presign", "http://testserver/blog/images/staging/blog/11/k.jpg"), ("slug", "ogudu")]
     assert client.post("/blog/posts/1/submit", json={"photo_consent": True}).status_code == 422
+
+
+# ---------------------------------------------------------------- PDFs
+
+
+def test_blog_file_presign_accepts_only_pdfs_up_to_30_mb():
+    ok = BlogFilePresign(content_type="application/pdf", size_bytes=30 * 1024 * 1024, file_name="report.pdf")
+    assert ok.file_name == "report.pdf"
+    with pytest.raises(ValidationError):
+        BlogFilePresign(content_type="image/png", size_bytes=10, file_name="a.png")
+    with pytest.raises(ValidationError):
+        BlogFilePresign(content_type="application/pdf", size_bytes=30 * 1024 * 1024 + 1, file_name="a.pdf")
+
+
+def test_blog_file_keys_are_readable_and_stay_in_the_writers_folder(staging):
+    key = service.s3.build_blog_file_key(11, "C:\\Users\\me\\Lagos Workshop Report (Final).PDF")
+    assert key.startswith("staging/blog-files/11/") and key.endswith("-lagos-workshop-report-final.pdf")
+    assert service.s3.validate_blog_file_key(key) == key
+    for bad in (
+        "staging/blog/11/0123456789abcdef-a.pdf",
+        "staging/blog-files/../0123456789abcdef-a.pdf",
+        "staging/blog-files/abc/0123456789abcdef-a.pdf",
+        "staging/blog-files/11/a.pdf",
+        "staging/blog-files/11/0123456789abcdef-a.exe",
+        "prod/blog-files/11/0123456789abcdef-a.pdf",
+    ):
+        with pytest.raises(ValueError):
+            service.s3.validate_blog_file_key(bad)
+    # Photo keys and file keys never pass for each other.
+    with pytest.raises(ValueError):
+        service.s3.validate_blog_image_key(key)
+
+
+def test_s3_policy_pins_pdf_type_and_30_mb_cap(monkeypatch, staging):
+    captured = {}
+
+    class Client:
+        def generate_presigned_post(self, **kwargs):
+            captured.update(kwargs)
+            return {"url": "https://bucket.s3.amazonaws.com/", "fields": {"key": kwargs["Key"]}}
+
+    monkeypatch.setattr(service.s3, "get_s3_client", Client)
+    monkeypatch.setattr(service.s3.settings, "S3_BUCKET_NAME", "bucket")
+
+    out = service.s3.generate_blog_file_upload(11, "report.pdf")
+
+    assert out.object_key.startswith("staging/blog-files/11/") and out.object_key.endswith("-report.pdf")
+    assert {"Content-Type": "application/pdf"} in captured["Conditions"]
+    assert ["content-length-range", 1, 30 * 1024 * 1024] in captured["Conditions"]
+
+
+def test_blog_file_download_names_the_file_without_the_random_part(monkeypatch, staging):
+    captured = {}
+
+    class Client:
+        def generate_presigned_url(self, op, Params, ExpiresIn):
+            captured.update(Params)
+            return "https://signed"
+
+    monkeypatch.setattr(service.s3, "get_s3_client", Client)
+    monkeypatch.setattr(service.s3.settings, "S3_BUCKET_NAME", "bucket")
+
+    assert service.s3.generate_blog_file_download("staging/blog-files/11/0123456789abcdef-report.pdf") == "https://signed"
+    assert captured["ResponseContentDisposition"] == 'inline; filename="report.pdf"'
+    assert captured["ResponseContentType"] == "application/pdf"
+
+
+@pytest.mark.asyncio
+async def test_file_presign_returns_the_stable_api_url(monkeypatch, staging):
+    from app.modules.media.schemas import PresignUploadResponse
+
+    monkeypatch.setattr(
+        service.s3,
+        "generate_blog_file_upload",
+        lambda user_id, file_name: PresignUploadResponse(
+            upload_url="https://bucket/", upload_fields={}, object_key=f"staging/blog-files/{user_id}/k-report.pdf",
+            file_url="https://bucket.s3/staging/blog-files/11/k-report.pdf", expires_in=900,
+        ),
+    )
+    data = BlogFilePresign(content_type="application/pdf", size_bytes=1, file_name="report.pdf")
+    out = await service.presign_file(WRITER, data, url_for)
+    assert out.file_url == f"{API}/blog/files/staging/blog-files/11/k-report.pdf"
+
+
+def test_file_routes_resolve(client, monkeypatch):
+    seen = []
+
+    async def presign(user, data, url_for):
+        seen.append(url_for("get_blog_file", "staging/blog-files/11/k-report.pdf"))
+        return {"upload_url": "u", "upload_fields": {}, "object_key": "k", "file_url": "f", "expires_in": 1}
+
+    monkeypatch.setattr(service, "presign_file", presign)
+    monkeypatch.setattr(service.s3, "generate_blog_file_download", lambda key: f"https://signed/{key}")
+
+    body = {"content_type": "application/pdf", "size_bytes": 10, "file_name": "report.pdf"}
+    assert client.post("/blog/files/presign", json=body).status_code == 200
+    assert seen == ["http://testserver/blog/files/staging/blog-files/11/k-report.pdf"]
+    pdf = client.get("/blog/files/staging/blog-files/11/0123456789abcdef-report.pdf", follow_redirects=False)
+    assert pdf.status_code == 307 and pdf.headers["location"].startswith("https://signed/")
+    assert client.post("/blog/files/presign", json={**body, "content_type": "image/png"}).status_code == 422
+
+
+def test_a_post_may_link_to_its_pdf_through_the_web_apps_proxy():
+    body = LONG_BODY + "\n\n[Read the full report](/api/blog/files/staging/blog-files/11/0123456789abcdef-report.pdf)"
+    assert service.clean_body(body, url_for) == body

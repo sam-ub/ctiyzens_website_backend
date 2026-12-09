@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.blog import BlogCategory, BlogStatus
 from app.models.user import Role
-from app.modules.media.schemas import MAX_BLOG_IMAGE_BYTES, ProjectImageContentType
+from app.modules.media.schemas import (
+    MAX_BLOG_FILE_BYTES,
+    MAX_BLOG_IMAGE_BYTES,
+    ProjectImageContentType,
+)
 
 TITLE_MAX = 120
 SUMMARY_MAX = 160
@@ -85,6 +90,18 @@ class BlogImagePresign(StrictSchema):
 
     content_type: ProjectImageContentType
     size_bytes: int = Field(ge=1, le=MAX_BLOG_IMAGE_BYTES)
+
+
+class BlogFilePresign(StrictSchema):
+    """Ask for a direct-to-S3 upload slot for one PDF linked from a post.
+
+    ``file_name`` only names the stored object (and the download); the key
+    itself is always built by the server.
+    """
+
+    content_type: Literal["application/pdf"]
+    size_bytes: int = Field(ge=1, le=MAX_BLOG_FILE_BYTES)
+    file_name: str = Field(min_length=1, max_length=255)
 
 
 # ---------------------------------------------------------------- responses

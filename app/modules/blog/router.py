@@ -5,11 +5,13 @@ Public (no sign-in):
 - GET  /blog/posts/by-slug/{slug}        one published post
 - POST /blog/posts/{post_id}/reads       count a read of a published post
 - GET  /blog/images/{object_key}         redirect to an uploaded blog photo
+- GET  /blog/files/{object_key}          redirect to an uploaded blog PDF
 
 Signed in (every Cityzen writes; supervisors and admins review):
 - GET    /blog/me/posts                  the writer's own posts
 - GET    /blog/review-queue              posts waiting for review (reviewers)
 - POST   /blog/images/presign            S3 upload slot for a photo
+- POST   /blog/files/presign             S3 upload slot for a PDF
 - POST   /blog/posts                     create a draft
 - GET    /blog/posts/{post_id}           a post the viewer may see
 - PATCH  /blog/posts/{post_id}           edit a draft (writer)
@@ -41,6 +43,7 @@ from app.models.blog import BlogCategory
 from app.modules.blog import service
 from app.modules.blog.schemas import (
     BlogFeature,
+    BlogFilePresign,
     BlogImagePresign,
     BlogPostCardOut,
     BlogPostOut,
@@ -117,6 +120,35 @@ def get_blog_image(object_key: str):
     )
 
 
+@router.get(
+    "/files/{object_key:path}",
+    name="get_blog_file",
+    response_class=RedirectResponse,
+)
+def get_blog_file(object_key: str):
+    """Redirect a stable blog-PDF URL to a short-lived signed S3 link."""
+
+    try:
+        download_url = s3.generate_blog_file_download(object_key)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Blog file not found.") from exc
+    except s3.S3ConfigurationError as exc:
+        logger.error("S3 media configuration is incomplete: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Media downloads are not configured."
+        ) from exc
+    except s3.S3PresignError as exc:
+        logger.exception("Could not generate S3 blog-file download URL")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, "Media download service is unavailable."
+        ) from exc
+    return RedirectResponse(
+        download_url,
+        status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+        headers={"Cache-Control": "public, max-age=1800"},
+    )
+
+
 # ---------------------------------------------------------------- dashboard
 
 
@@ -143,6 +175,17 @@ async def presign_blog_image(
     """An S3 POST policy so the browser uploads the photo straight to S3."""
 
     return await service.presign_image(current_user, data, _url_for(request))
+
+
+@router.post("/files/presign", response_model=PresignUploadResponse)
+async def presign_blog_file(
+    data: BlogFilePresign,
+    request: Request,
+    current_user: CurrentUser,
+):
+    """An S3 POST policy so a PDF linked from a post uploads straight to S3."""
+
+    return await service.presign_file(current_user, data, _url_for(request))
 
 
 @router.post("/posts", response_model=BlogPostOut, status_code=status.HTTP_201_CREATED)
