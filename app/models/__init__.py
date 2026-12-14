@@ -11,6 +11,7 @@ from app.models.feedback import Feedback
 from app.models.heat import HeatReading
 from app.models.hub import Hub
 from app.models.hub_page import HubPage
+from app.models.insight_brief import InsightBrief
 from app.models.notification import Notification
 from app.models.place import Place, PlaceSource
 from app.models.project import (
@@ -43,6 +44,7 @@ __all__ = [
     "HeatReading",
     "Hub",
     "HubPage",
+    "InsightBrief",
     "Notification",
     "Partner",
     "Place",

@@ -27,6 +27,7 @@ from app.models import (  # noqa: F401
     feedback,
     hub,
     hub_page,
+    insight_brief,
     project,
     run,
     training,
@@ -42,6 +43,7 @@ from app.modules.detty_december import router as detty_december
 from app.modules.devices.router import router as devices_router
 from app.modules.feedback.router import router as feedback_router
 from app.modules.hubs.router import router as hubs_router
+from app.modules.insight_briefs.router import router as insight_briefs_router
 from app.modules.media.router import router as media_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.partners.router import router as partners_router
@@ -103,6 +105,7 @@ app.add_exception_handler(AppError, app_error_handler)
 app.include_router(auth_router)
 app.include_router(users_router)
 app.include_router(hubs_router)
+app.include_router(insight_briefs_router)
 app.include_router(runs_router)
 app.include_router(aircast_sessions_router)
 app.include_router(comms_router)

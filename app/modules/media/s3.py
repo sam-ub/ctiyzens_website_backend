@@ -21,6 +21,7 @@ from app.modules.media.schemas import (
     MAX_DEVICE_REPORT_IMAGE_BYTES,
     MAX_FEEDBACK_IMAGE_BYTES,
     MAX_HUB_IMAGE_BYTES,
+    MAX_INSIGHT_BRIEF_BYTES,
     MAX_PARTNER_LOGO_BYTES,
     MAX_PROFILE_IMAGE_BYTES,
     MAX_PROJECT_IMAGE_BYTES,
@@ -669,6 +670,146 @@ def generate_blog_file_download(object_key: str) -> str:
     except (BotoCoreError, ClientError, ValueError) as exc:
         raise S3PresignError("Could not prepare the S3 download.") from exc
 
+
+
+# ---------------------------------------------------------------- insight briefs
+
+
+#: Bytes read from the front of an uploaded brief to check it is a PDF.
+PDF_MAGIC = b"%PDF-"
+
+
+def insight_brief_prefix(hub_id: int) -> str:
+    """Folder for one hub's insight briefs (public PDFs shown on its hub page)."""
+
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    return f"{root}/insight-briefs/{int(hub_id)}/"
+
+
+def build_insight_brief_key(hub_id: int, file_name: str) -> str:
+    """``<root>/insight-briefs/<hub>/<random>-<readable-name>.pdf``."""
+
+    basename = PurePosixPath(file_name.replace("\\", "/")).name
+    stem = basename[:-4] if basename.casefold().endswith(".pdf") else basename
+    return f"{insight_brief_prefix(hub_id)}{uuid4().hex[:16]}-{_slug(stem, 'brief')}.pdf"
+
+
+def validate_insight_brief_key(object_key: str, hub_id: int | None = None) -> str:
+    """Accept only keys this API hands out, optionally for one hub only."""
+
+    normalized = object_key.replace("\\", "/").lstrip("/")
+    parts = PurePosixPath(normalized).parts
+    root = _slug(settings.FOLDER.strip("/"), "staging")
+    if (
+        not normalized.startswith(f"{root}/insight-briefs/")
+        or ".." in parts
+        or len(parts) != 4
+        or not parts[2].isdigit()
+        or (hub_id is not None and int(parts[2]) != int(hub_id))
+        or not re.fullmatch(r"[0-9a-f]{16}-[a-z0-9-]{1,80}\.pdf", parts[3])
+    ):
+        raise ValueError("Invalid insight brief key.")
+    return normalized
+
+
+def generate_insight_brief_upload(hub_id: int, file_name: str) -> PresignUploadResponse:
+    """An S3 POST policy for one brief PDF, capped at MAX_INSIGHT_BRIEF_BYTES."""
+
+    object_key = build_insight_brief_key(hub_id, file_name)
+    try:
+        upload = get_s3_client().generate_presigned_post(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Fields={
+                "Content-Type": "application/pdf",
+                "Cache-Control": PROJECT_MEDIA_CACHE_CONTROL,
+            },
+            Conditions=[
+                {"Content-Type": "application/pdf"},
+                {"Cache-Control": PROJECT_MEDIA_CACHE_CONTROL},
+                ["content-length-range", 1, MAX_INSIGHT_BRIEF_BYTES],
+            ],
+            ExpiresIn=UPLOAD_EXPIRES_SECONDS,
+        )
+    except (BotoCoreError, ClientError, ValueError) as exc:
+        raise S3PresignError("Could not prepare the S3 upload.") from exc
+
+    return PresignUploadResponse(
+        upload_url=upload["url"],
+        upload_fields=upload["fields"],
+        object_key=object_key,
+        file_url=_object_url(object_key),
+        expires_in=UPLOAD_EXPIRES_SECONDS,
+    )
+
+
+def inspect_insight_brief(object_key: str) -> tuple[int, bytes] | None:
+    """Size and first bytes of an uploaded brief, or None if nothing is there."""
+
+    validated_key = validate_insight_brief_key(object_key)
+    client = get_s3_client()
+    try:
+        response = client.get_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=validated_key,
+            Range=f"bytes=0-{len(PDF_MAGIC) - 1}",
+        )
+        start = response["Body"].read(len(PDF_MAGIC))
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
+            return None
+        raise S3DownloadError("Could not read the S3 object.") from exc
+    except BotoCoreError as exc:
+        raise S3DownloadError("Could not read the S3 object.") from exc
+    # "bytes 0-4/284312" -> 284312
+    total = str(response.get("ContentRange") or "").rpartition("/")[2]
+    size = int(total) if total.isdigit() else int(response.get("ContentLength") or 0)
+    return size, start
+
+
+def insight_brief_download_name(title: str) -> str:
+    """A readable, header-safe file name such as "Accra 1st Quarter Brief.pdf"."""
+
+    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")
+    cleaned = re.sub(r"[^A-Za-z0-9 ._()'&,-]+", " ", ascii_title)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")[:120]
+    return f"{cleaned or 'insight-brief'}.pdf"
+
+
+def generate_insight_brief_download(
+    object_key: str,
+    title: str,
+    *,
+    attachment: bool = False,
+) -> str:
+    """A short-lived signed link that opens (or saves) the brief."""
+
+    validated_key = validate_insight_brief_key(object_key)
+    disposition = "attachment" if attachment else "inline"
+    name = insight_brief_download_name(title)
+    try:
+        return get_s3_client().generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": settings.S3_BUCKET_NAME,
+                "Key": validated_key,
+                "ResponseContentDisposition": f'{disposition}; filename="{name}"',
+                "ResponseContentType": "application/pdf",
+            },
+            ExpiresIn=DOWNLOAD_EXPIRES_SECONDS,
+        )
+    except (BotoCoreError, ClientError, ValueError) as exc:
+        raise S3PresignError("Could not prepare the S3 download.") from exc
+
+
+def delete_insight_brief(object_key: str) -> None:
+    """Remove a brief's PDF. A missing object is not an error."""
+
+    validated_key = validate_insight_brief_key(object_key)
+    try:
+        get_s3_client().delete_object(Bucket=settings.S3_BUCKET_NAME, Key=validated_key)
+    except (BotoCoreError, ClientError) as exc:
+        raise S3UploadError("Could not delete the S3 object.") from exc
 
 def build_profile_image_key(data: ProfileImageUploadRequest) -> str:
     root = _slug(settings.FOLDER.strip("/"), "staging")
