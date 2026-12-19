@@ -165,6 +165,9 @@ class RunOut(BaseModel):
     cct_status: str | None
     participant_count: int = 0
     is_joined: bool = False
+    #: Still taking registrations: until an hour after the start, local time.
+    registration_open: bool = False
+    registration_closes_at: datetime.datetime | None = None
     sensor_package_names: list[str] = Field(default_factory=list)
 
     @field_validator("route", mode="before")
@@ -190,7 +193,7 @@ class RunFilters(BaseModel):
     #: Restrict the archive to runs the authenticated user attended, plus
     #: runs in their hub when they are run-management staff.
     personal: bool = False
-    #: Restrict to runs that have not happened yet — the sign-up feed's view.
+    #: Restrict to runs still taking registrations — the sign-up feed's view.
     #: Archive consumers (the data portal) set this False to reach past runs.
     upcoming: bool = True
 

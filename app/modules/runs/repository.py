@@ -21,6 +21,7 @@ from app.models.spotteron import SpotteronApi
 from app.models.story import RunStoryPhoto
 from app.models.user import User
 from app.modules.runs.schemas import RunFilters
+from app.modules.runs.timing import earliest_open_date, is_open_for_registration
 
 PUBLISHED_STATUSES = ("publish", "published", "approved")
 PENDING_STATUSES = ("pending", "draft", "changes")
@@ -50,10 +51,9 @@ async def list_runs(
         .where(Run.cct_status.in_(PUBLISHED_STATUSES))
     )
     if filters.upcoming:
-        query = query.where(
-            Run.date.is_not(None),
-            Run.date > datetime.datetime.now(datetime.UTC).date(),
-        )
+        # A rough cut in the database; the exact "still taking registrations"
+        # check needs each run's start time and time zone, so it runs below.
+        query = query.where(Run.date.is_not(None), Run.date >= earliest_open_date())
     if filters.hub_id is not None:
         query = query.where(Run.hub_ref_id == filters.hub_id)
     if filters.country:
@@ -76,7 +76,7 @@ async def list_runs(
             if staff_hub_id is not None
             else attended
         )
-    # The sign-up feed reads forwards from tomorrow; an archive reads backwards
+    # The sign-up feed reads forwards from the runs still open; an archive reads backwards
     # from the most recent run, so the newest work is what a caller sees first.
     order = (
         (Run.date.asc(), Run.starting_time.asc().nulls_last(), Run.id)
@@ -88,7 +88,10 @@ async def list_runs(
         )
     )
     result = await db.execute(query.order_by(*order))
-    return list(result.scalars().all())
+    runs = list(result.scalars().all())
+    if filters.upcoming:
+        runs = [run for run in runs if is_open_for_registration(run)]
+    return runs
 
 
 async def get_run(db: AsyncSession, run_id: int) -> Run | None:
