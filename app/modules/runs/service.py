@@ -73,6 +73,7 @@ from app.modules.runs.schemas import (
     TagCount,
 )
 from app.modules.runs.slugs import slug_base
+from app.modules.runs.timing import is_open_for_registration, registration_closes_at
 from app.tasks.email import send_run_invitation_email, send_run_joined_email
 from app.tasks.aircast import sync_aircast_devices
 from app.tasks.spotteron import publish_run_to_spotteron
@@ -112,6 +113,8 @@ def _run_out(
             "hub_name": hub.hub_name if hub is not None else None,
             "participant_count": participant_count,
             "is_joined": is_joined,
+            "registration_open": is_open_for_registration(run),
+            "registration_closes_at": registration_closes_at(run),
             "whatsapp_group_chat_link": (
                 run.whatsapp_group_chat_link if expose_whatsapp else None
             ),
@@ -220,11 +223,9 @@ def _can_delete_run(user: User) -> bool:
 
 
 def _is_upcoming_published(run: Run) -> bool:
-    return (
-        run.cct_status in repository.PUBLISHED_STATUSES
-        and run.date is not None
-        and run.date > datetime.datetime.now(datetime.UTC).date()
-    )
+    """Published and still taking registrations (see runs.timing): open until
+    an hour after the start, in the run's local time, not just until its date."""
+    return run.cct_status in repository.PUBLISHED_STATUSES and is_open_for_registration(run)
 
 
 def _whatsapp_group_link(run: Run) -> str:
